@@ -1,7 +1,7 @@
 """
 摩根投信 ETF 爬蟲模組
 直接下載 J.P. Morgan AM 在 AEM DAM 上發佈的 PCF (申購買回清單) Excel，
-採用股票明細與 NAV Date，以股票市值占基金淨資產的百分比計算公告權重。
+採用股票明細與 NAV Date，權重取自同日投信「基金資產 - 股票」公告。
 """
 import io
 import random
@@ -38,6 +38,7 @@ PRODUCT_PAGE_TEMPLATE = (
     'https://am.jpmorgan.com/tw/zh/asset-management/twetf/products/'
     'jpmorgan-taiwan-taiwan-equity-high-income-active-etf-{isin_lower}'
 )
+HISTORY_URL = 'https://am.jpmorgan.com/FundsMarketingHandler/excel'
 
 
 class MorganScraper:
@@ -99,6 +100,56 @@ class MorganScraper:
         except requests.exceptions.RequestException as e:
             logger.error(f"Morgan PCF download failed for {etf_code}: {e}")
             return None
+
+    def _download_equity_sheet(self, isin: str, announcement: str) -> Optional[bytes]:
+        params = {'type': 'm12_pcf', 'cusip': isin, 'country': 'tw', 'role': 'twetf',
+                  'locale': 'zh-TW', 'date': announcement}
+        try:
+            response = self.session.get(HISTORY_URL, params=params, headers=self._headers(isin), timeout=30)
+            response.raise_for_status()
+            return response.content
+        except requests.RequestException as exc:
+            logger.warning(f"Morgan: equity worksheet unavailable for {announcement}: {exc}")
+            return None
+
+    @staticmethod
+    def _published_weights(content: bytes, data_date: str, holdings: List[Dict[str, Any]]) -> Dict[str, Decimal]:
+        """逐檔核對投信股票分頁及 PCF；資料日、股數或市值不符時拒收。"""
+        wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True, read_only=True)
+        try:
+            rows = iter(wb['基金資產 - 股票'].values)
+            if next(rows)[0] != f'基金資產 - 股票 ({data_date})':
+                raise ValueError(f'equity worksheet date differs from {data_date}')
+            header = next((r for r in rows if '股票代碼' in r), ())
+            for col in ('股票代碼', '股數', '金額', '權重(%)'):
+                if col not in header:
+                    raise ValueError(f'missing equity worksheet column {col}')
+            expected = {r['stock_code']: r for r in holdings}
+            published = {}
+            for values in rows:
+                if not any(v is not None for v in values):
+                    continue
+                row = dict(zip(header, values))
+                code = normalize_code(row['股票代碼'])
+                if code not in expected or code in published:
+                    raise ValueError(f'unexpected or duplicate equity worksheet ticker {code}')
+                shares = Decimal(str(row['股數']).replace(',', ''))
+                market_value = Decimal(str(row['金額']).replace(',', ''))
+                raw_weight = str(row['權重(%)']).strip()
+                if not raw_weight.endswith('%'):
+                    raise ValueError(f'unrecognized published weight for {code}')
+                weight = Decimal(raw_weight[:-1])
+                # 歷史分頁的金額列印至整元，PCF 保留小數。
+                if (shares != expected[code]['shares'] or not market_value.is_finite()
+                        or abs(market_value - Decimal(str(expected[code]['market_value']))) > Decimal('0.5')
+                        or not weight.is_finite() or weight < 0):
+                    raise ValueError(f'equity worksheet data differs for {code}')
+                published[code] = weight
+            if published.keys() != expected.keys() or len(published) != len(holdings):
+                raise ValueError('equity worksheet and daily PCF contain different sets of stocks')
+            return published
+        finally:
+            wb.close()
 
     @staticmethod
     def _parse_valuation_date(raw: Any) -> str:
@@ -254,8 +305,9 @@ class MorganScraper:
                 if (not shares.is_finite() or shares < 0 or shares != shares.to_integral_value()
                         or not market_value.is_finite() or market_value < 0):
                     raise ValueError
-                # 同投信「基金資產 - 股票」公告的權重(%)，四捨五入至小數兩位。
-                weight = (market_value * 100 / net_assets).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                # 投信百分比先取小數四位才顯示兩位（例如 1.454962% 公告為 1.46%）。
+                percent = (market_value * 100 / net_assets).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
+                weight = percent.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
             except (InvalidOperation, ValueError):
                 logger.error(f"Morgan: invalid equity amounts in PCF row {line} for {etf_code}")
                 return []
@@ -269,6 +321,18 @@ class MorganScraper:
                 'date': actual_date,
                 'source_dated': source_dated,
             })
+
+        announcement = self._parse_valuation_date(fund_row.get('Valuation Date'))
+        if source_dated and announcement and holdings:
+            equity_sheet = self._download_equity_sheet(isin, announcement)
+            if equity_sheet is not None:
+                try:
+                    published = self._published_weights(equity_sheet, actual_date, holdings)
+                except Exception as exc:
+                    logger.error(f"Morgan: invalid published equity worksheet for {etf_code}: {exc}")
+                    return []
+                for holding in holdings:
+                    holding['weight'] = float(published[holding['stock_code']])
 
         logger.info(
             f"Morgan: parsed {len(holdings)} holdings for {etf_code} on {actual_date} "
