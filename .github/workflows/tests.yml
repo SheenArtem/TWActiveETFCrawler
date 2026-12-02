@@ -33,6 +33,9 @@ jobs:
       - name: Run date-misalignment guard regression suite
         run: python test_duplicate_guard.py
 
+      - name: Check exchange quotes, fund holdings and report quantities
+        run: python -m unittest discover -s tests -p 'test_*.py'
+
       - name: Verify market data and archive fixtures
         run: |
           node --test tests/market-data.test.mjs

@@ -1,13 +1,14 @@
 """
 摩根投信 ETF 爬蟲模組
 直接下載 J.P. Morgan AM 在 AEM DAM 上發佈的 PCF (申購買回清單) Excel，
-從中解析出持股股數、市值、基準日期 (NAV Date)，依市值反推權重。
+採用股票明細與 NAV Date，權重取自同日投信「基金資產 - 股票」公告。
 """
 import io
 import random
 import re
 import time
 from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 
@@ -18,6 +19,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .config import REQUEST_DELAY_MIN, REQUEST_DELAY_MAX, MAX_RETRIES
+from .stock_markets import market_of, normalize_code
 
 
 # 摩根投信 ETF 與其 ISIN (CUSIP) 對照表
@@ -36,6 +38,7 @@ PRODUCT_PAGE_TEMPLATE = (
     'https://am.jpmorgan.com/tw/zh/asset-management/twetf/products/'
     'jpmorgan-taiwan-taiwan-equity-high-income-active-etf-{isin_lower}'
 )
+HISTORY_URL = 'https://am.jpmorgan.com/FundsMarketingHandler/excel'
 
 
 class MorganScraper:
@@ -97,6 +100,64 @@ class MorganScraper:
         except requests.exceptions.RequestException as e:
             logger.error(f"Morgan PCF download failed for {etf_code}: {e}")
             return None
+
+    def _download_equity_sheet(self, isin: str, announcement: str) -> Optional[bytes]:
+        params = {'type': 'm12_pcf', 'cusip': isin, 'country': 'tw', 'role': 'twetf',
+                  'locale': 'zh-TW', 'date': announcement}
+        try:
+            response = self.session.get(HISTORY_URL, params=params, headers=self._headers(isin), timeout=30)
+            response.raise_for_status()
+            return response.content
+        except requests.RequestException as exc:
+            logger.warning(f"Morgan: equity worksheet unavailable for {announcement}: {exc}")
+            return None
+
+    @staticmethod
+    def _published_weights(content: bytes, data_date: str, holdings: List[Dict[str, Any]]) -> Dict[str, Decimal]:
+        """核對同日投信公告；股數若逢調整，以相同市值及 NAV 權重交叉確認。"""
+        wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True, read_only=True)
+        try:
+            rows = iter(wb['基金資產 - 股票'].values)
+            if next(rows)[0] != f'基金資產 - 股票 ({data_date})':
+                raise ValueError(f'equity worksheet date differs from {data_date}')
+            header = next((r for r in rows if '股票代碼' in r), ())
+            for col in ('股票代碼', '股數', '金額', '權重(%)'):
+                if col not in header:
+                    raise ValueError(f'missing equity worksheet column {col}')
+            expected = {r['stock_code']: r for r in holdings}
+            published = {}
+            for values in rows:
+                if not any(v is not None for v in values):
+                    continue
+                row = dict(zip(header, values))
+                code = normalize_code(row['股票代碼'])
+                if code not in expected or code in published:
+                    raise ValueError(f'unexpected or duplicate equity worksheet ticker {code}')
+                shares = Decimal(str(row['股數']).replace(',', ''))
+                market_value = Decimal(str(row['金額']).replace(',', ''))
+                raw_weight = str(row['權重(%)']).strip()
+                if not raw_weight.endswith('%'):
+                    raise ValueError(f'unrecognized published weight for {code}')
+                weight = Decimal(raw_weight[:-1])
+                # 歷史分頁的金額列印至整元，PCF 保留小數。
+                if (not shares.is_finite() or shares < 0 or shares != shares.to_integral_value()
+                        or not market_value.is_finite()
+                        or abs(market_value - Decimal(str(expected[code]['market_value']))) > Decimal('0.5')
+                        or not weight.is_finite() or weight < 0):
+                    raise ValueError(f'equity worksheet data differs for {code}')
+                if shares != expected[code]['shares']:
+                    if weight != Decimal(str(expected[code]['weight'])):
+                        raise ValueError(f'equity worksheet shares and NAV weight both differ for {code}')
+                    logger.warning(
+                        f"Morgan {data_date} {code}: daily PCF shares {expected[code]['shares']} "
+                        f"differ from published worksheet shares {shares}; market value and weight agree"
+                    )
+                published[code] = weight
+            if published.keys() != expected.keys() or len(published) != len(holdings):
+                raise ValueError('equity worksheet and daily PCF contain different sets of stocks')
+            return published
+        finally:
+            wb.close()
 
     @staticmethod
     def _parse_valuation_date(raw: Any) -> str:
@@ -196,8 +257,10 @@ class MorganScraper:
             logger.error(f"Morgan: cannot parse xlsx for {etf_code}: {e}")
             return []
 
-        ws = wb[wb.sheetnames[0]]
-        rows = list(ws.iter_rows(values_only=True))
+        try:
+            rows = list(wb.worksheets[0].values)
+        finally:
+            wb.close()
         if len(rows) < 4:
             logger.warning(f"Morgan: xlsx for {etf_code} has too few rows ({len(rows)})")
             return []
@@ -205,58 +268,79 @@ class MorganScraper:
         # 第 1 列：fund-level 欄位名
         # 第 2 列：fund-level 資料 (Record Type='H')
         # 第 3 列：constituent 欄位名
-        # 第 4 列起：D 列為個股
+        # 第 4 列起：D 列含股票、期貨、選擇權等標的。
         fund_header = rows[0]
         fund_data = rows[1]
         fund_row = dict(zip(fund_header, fund_data))
         actual_date, source_dated = self._extract_data_date(fund_row, date, etf_code)
-        estimated_total_mv = fund_row.get('Estimated Total Market Value') or 0
+        try:
+            net_assets = Decimal(str(fund_row.get('Estimated NAV')))
+            if not net_assets.is_finite() or net_assets <= 0:
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            logger.error(f"Morgan: missing or invalid Estimated NAV in PCF for {etf_code}")
+            return []
 
-        # 找 constituent 欄位 index
         cons_header = rows[2]
-        col = {name: idx for idx, name in enumerate(cons_header) if name}
-        required = ('Constituent Ticker', 'Constituent Description',
+        required = ('Constituent Type', 'Constituent Ticker', 'Constituent Description',
                     'Shares or PAR Amount', 'Market Value Base', 'Record Type')
         for k in required:
-            if k not in col:
+            if k not in cons_header:
                 logger.error(f"Morgan: missing column '{k}' in PCF xlsx for {etf_code}")
                 return []
 
         holdings = []
-        for raw in rows[3:]:
-            if not raw or raw[col['Record Type']] != 'D':
+        for line, raw in enumerate(rows[3:], start=4):
+            row = dict(zip(cons_header, raw))
+            if row.get('Record Type') != 'D':
                 continue
-            ticker = raw[col['Constituent Ticker']]
-            if not ticker:
+            kind = str(row.get('Constituent Type') or '').strip()
+            if not kind:
+                logger.error(f"Morgan: missing Constituent Type in PCF row {line} for {etf_code}")
+                return []
+            if kind.casefold() != 'equity':
                 continue
-            stock_code = str(ticker).strip()
-            stock_name = (raw[col['Constituent Description']] or '').strip()
-            shares_raw = raw[col['Shares or PAR Amount']]
-            mv_raw = raw[col['Market Value Base']]
+            ticker = row.get('Constituent Ticker')
+            if isinstance(ticker, float) and ticker.is_integer():
+                ticker = int(ticker)
+            stock_code = normalize_code(ticker)
+            if market_of(stock_code) is None:
+                logger.error(f"Morgan: invalid equity ticker in PCF row {line} for {etf_code}")
+                return []
             try:
-                shares = int(float(shares_raw)) if shares_raw is not None else 0
-            except (TypeError, ValueError):
-                shares = 0
-            try:
-                market_value = float(mv_raw) if mv_raw is not None else 0.0
-            except (TypeError, ValueError):
-                market_value = 0.0
-            weight = 0.0
-            if estimated_total_mv:
-                try:
-                    weight = round(market_value / float(estimated_total_mv) * 100, 4)
-                except (TypeError, ValueError, ZeroDivisionError):
-                    weight = 0.0
+                shares = Decimal(str(row.get('Shares or PAR Amount')))
+                market_value = Decimal(str(row.get('Market Value Base')))
+                if (not shares.is_finite() or shares < 0 or shares != shares.to_integral_value()
+                        or not market_value.is_finite() or market_value < 0):
+                    raise ValueError
+                # 投信百分比先取小數四位才顯示兩位（例如 1.454962% 公告為 1.46%）。
+                percent = (market_value * 100 / net_assets).quantize(Decimal('0.0001'), rounding=ROUND_HALF_UP)
+                weight = percent.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            except (InvalidOperation, ValueError):
+                logger.error(f"Morgan: invalid equity amounts in PCF row {line} for {etf_code}")
+                return []
             holdings.append({
                 'etf_code': etf_code,
                 'stock_code': stock_code,
-                'stock_name': stock_name,
-                'shares': shares,
-                'market_value': market_value,
-                'weight': weight,
+                'stock_name': str(row.get('Constituent Description') or '').strip(),
+                'shares': int(shares),
+                'market_value': float(market_value),
+                'weight': float(weight),
                 'date': actual_date,
                 'source_dated': source_dated,
             })
+
+        announcement = self._parse_valuation_date(fund_row.get('Valuation Date'))
+        if source_dated and announcement and holdings:
+            equity_sheet = self._download_equity_sheet(isin, announcement)
+            if equity_sheet is not None:
+                try:
+                    published = self._published_weights(equity_sheet, actual_date, holdings)
+                except Exception as exc:
+                    logger.error(f"Morgan: invalid published equity worksheet for {etf_code}: {exc}")
+                    return []
+                for holding in holdings:
+                    holding['weight'] = float(published[holding['stock_code']])
 
         logger.info(
             f"Morgan: parsed {len(holdings)} holdings for {etf_code} on {actual_date} "

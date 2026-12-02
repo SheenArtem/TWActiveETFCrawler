@@ -186,20 +186,22 @@ def read_static_fund(page, date):
     if not fund.evaluate("(details) => details.open"):
         summary.click()
     changes = fund.get_by_role("table", name="兩次揭露間的持股異動")
-    expect(changes).to_be_visible()
     holdings = fund.get_by_role("table", name=re.compile("完整持股"))
     expect(holdings).to_be_visible()
     assert holdings.locator("tbody tr").count() > 0
     if date == "2026-11-26":
+        expect(changes).to_be_visible()
         wistron = changes.get_by_role("row").filter(has_text="緯創")
         for number in ("11,967", "14,258", "+2,291"):
             expect(wistron).to_contain_text(number)
         for direction in (".num.up", ".num.down"):
             readable(changes.locator(direction).first)
     else:
-        for text in ("2026-11-10", "2026-11-18", "跨期"):
+        for text in ("2026-11-17", "2026-11-18", "相鄰交易日", "0 筆異動"):
             expect(summary).to_contain_text(text)
-        expect(changes.locator("tbody tr")).to_have_count(24)
+        expect(holdings.locator("tbody tr")).to_have_count(50)
+        expect(fund.get_by_text("這份報表未列持股異動。")).to_be_visible()
+        expect(changes).to_have_count(0)
     no_horizontal_overflow(page)
 
 
@@ -491,9 +493,9 @@ def accept(page, base, device):
     page.goto(base + "index.html?view=etf&date=2026-11-18&code=00404A")
     ready(page)
     meta = page.locator(".detail-header")
-    expect(meta).to_contain_text("2026-11-10")
+    expect(meta).to_contain_text("2026-11-17")
     expect(meta).to_contain_text("2026-11-18")
-    expect(meta).to_contain_text("跨期")
+    expect(meta).to_contain_text("單日可比")
     no_horizontal_overflow(page)
     page.screenshot(path=ARTIFACTS / f"{device}-fund.png", animations="disabled")
 

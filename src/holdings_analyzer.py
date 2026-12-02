@@ -8,6 +8,19 @@ from loguru import logger
 from .stock_markets import lot_unit
 
 
+def _format_lots(shares: Optional[int], lots: Optional[float], *, grouped: bool = False) -> str:
+    """從原始股數顯示到 0.001 張。沿用文字欄的兩位小數及 Markdown 增減欄的千分位。"""
+    if shares is None:
+        shares = round(lots * 1000)
+    whole, remainder = divmod(abs(shares), 1000)
+    fraction = f"{remainder:03d}".rstrip("0")
+    if not grouped:
+        fraction = fraction.ljust(2, "0")
+    number = f"{whole:,}" if grouped else str(whole)
+    sign = "-" if shares < 0 else ""
+    return f"{sign}{number}" + (f".{fraction}" if fraction else "")
+
+
 @dataclass
 class HoldingChange:
     """持股變動記錄"""
@@ -24,6 +37,11 @@ class HoldingChange:
     old_lots: Optional[float] = None
     new_lots: Optional[float] = None
     lots_diff: Optional[float] = None
+
+    @property
+    def increased(self) -> bool:
+        """以股數判定增減方向，兼容只提供張數的舊呼叫。"""
+        return (self.shares_diff if self.shares_diff is not None else self.lots_diff) > 0
 
 
 class HoldingsAnalyzer:
@@ -273,7 +291,7 @@ class HoldingsAnalyzer:
                     prefix = "├─" if i < len(added) - 1 else "└─"
                     report_lines.append(
                         f"    {prefix} {change.stock_code} {change.stock_name} "
-                        f"(持股: {change.new_lots:.2f}{lot_unit(change.stock_code)})"
+                        f"(持股: {_format_lots(change.new_shares, change.new_lots)}{lot_unit(change.stock_code)})"
                     )
                 report_lines.append("")
             
@@ -284,7 +302,7 @@ class HoldingsAnalyzer:
                     prefix = "├─" if i < len(removed) - 1 else "└─"
                     report_lines.append(
                         f"    {prefix} {change.stock_code} {change.stock_name} "
-                        f"(昨日持股: {change.old_lots:.2f}{lot_unit(change.stock_code)})"
+                        f"(昨日持股: {_format_lots(change.old_shares, change.old_lots)}{lot_unit(change.stock_code)})"
                     )
                 report_lines.append("")
             
@@ -295,12 +313,14 @@ class HoldingsAnalyzer:
                     prefix = "├─" if i < len(modified) - 1 else "└─"
                     
                     # 持股變動（台股「張」、海外成分股「千股」，見 src/stock_markets.py）
-                    lots_arrow = "▲" if change.lots_diff > 0 else "▼"
+                    lots_arrow = "▲" if change.increased else "▼"
                     unit = lot_unit(change.stock_code)
+                    before = _format_lots(change.old_shares, change.old_lots)
+                    after = _format_lots(change.new_shares, change.new_lots)
+                    delta = _format_lots(change.shares_diff, change.lots_diff).removeprefix("-")
                     report_lines.append(
                         f"    {prefix} {change.stock_code} {change.stock_name} "
-                        f"持股: {change.old_lots:.2f}{unit} → {change.new_lots:.2f}{unit} "
-                        f"({lots_arrow}{abs(change.lots_diff):.2f}{unit})"
+                        f"持股: {before}{unit} → {after}{unit} ({lots_arrow}{delta}{unit})"
                     )
                 
                 report_lines.append("")
@@ -385,7 +405,8 @@ class HoldingsAnalyzer:
                 md_lines.append("| 股票代碼 | 股票名稱 | 持股 |")
                 md_lines.append("|---------|---------|---------|")
                 for change in added:
-                    md_lines.append(f"| {change.stock_code} | {change.stock_name} | {change.new_lots:.2f}{lot_unit(change.stock_code)} |")
+                    lots = _format_lots(change.new_shares, change.new_lots)
+                    md_lines.append(f"| {change.stock_code} | {change.stock_name} | {lots}{lot_unit(change.stock_code)} |")
                 md_lines.append("")
             
             # 移除成分股
@@ -394,7 +415,8 @@ class HoldingsAnalyzer:
                 md_lines.append("| 股票代碼 | 股票名稱 | 原持股 |")
                 md_lines.append("|---------|---------|----------|")
                 for change in removed:
-                    md_lines.append(f"| {change.stock_code} | {change.stock_name} | {change.old_lots:.2f}{lot_unit(change.stock_code)} |")
+                    lots = _format_lots(change.old_shares, change.old_lots)
+                    md_lines.append(f"| {change.stock_code} | {change.stock_name} | {lots}{lot_unit(change.stock_code)} |")
                 md_lines.append("")
             
             # 持股變動
@@ -403,13 +425,14 @@ class HoldingsAnalyzer:
                 md_lines.append("| 股票代碼 | 股票名稱 | 變動 | 原持股 | 新持股 | 增減 |")
                 md_lines.append("|---------|---------|-----|--------|--------|------|")
                 for change in modified:
-                    emoji = "📈" if change.lots_diff > 0 else "📉"
-                    sign = "+" if change.lots_diff > 0 else ""
+                    emoji, sign = ("📈", "+") if change.increased else ("📉", "")
                     unit = lot_unit(change.stock_code)
+                    before = _format_lots(change.old_shares, change.old_lots, grouped=True)
+                    after = _format_lots(change.new_shares, change.new_lots, grouped=True)
+                    delta = _format_lots(change.shares_diff, change.lots_diff, grouped=True)
                     md_lines.append(
                         f"| {change.stock_code} | {change.stock_name} | {emoji} | "
-                        f"{change.old_lots:,.0f}{unit} | {change.new_lots:,.0f}{unit} | "
-                        f"{sign}{change.lots_diff:,.0f}{unit} |"
+                        f"{before}{unit} | {after}{unit} | {sign}{delta}{unit} |"
                     )
                 md_lines.append("")
             

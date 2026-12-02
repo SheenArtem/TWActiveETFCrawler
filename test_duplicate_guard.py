@@ -233,15 +233,16 @@ def check_batch2_parsers():
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.append(["Record Type", "Valuation Date", "NAV Date", "Estimated Total Market Value"])
+    ws.append(["Record Type", "Valuation Date", "NAV Date", "Estimated NAV"])
     ws.append(["H", "20261027", "20261022", 1000000])
-    ws.append(["Record Type", "Constituent Ticker", "Constituent Description",
+    ws.append(["Record Type", "Constituent Type", "Constituent Ticker", "Constituent Description",
                "Shares or PAR Amount", "Market Value Base"])
-    ws.append(["D", "2330", "TAIWAN SEMICONDUCTOR", 1000, 250000])
+    ws.append(["D", "Equity", "2330", "TAIWAN SEMICONDUCTOR", 1000, 250000])
     buf = io.BytesIO()
     wb.save(buf)
     m_scraper = MorganScraper()
     m_scraper._download_pcf = lambda etf_code, isin: buf.getvalue()
+    m_scraper._download_equity_sheet = lambda isin, announcement: None
     m_rows = m_scraper.get_etf_holdings("00401A", "2026-10-23")
     check("摩根：get_etf_holdings 在臨時休市日請求 10-23 時，依 NAV Date 寫 10-22 而非假日期",
           len(m_rows) == 1 and m_rows[0]["date"] == "2026-10-22"
