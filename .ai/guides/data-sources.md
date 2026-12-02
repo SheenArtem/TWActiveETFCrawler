@@ -45,6 +45,10 @@
 
 另外 627 筆採兩個獨立公開典藏補足精度。341 筆來自留存的摩根股票分頁欄位，286 筆來自逐日保存的四位權重。逐日核對股票全集、股票市值、可確認的官方權重，以及全檔各股權重能否同時符合該日淨資產區間。另補 6/24 與 7/02 各 65 筆股票，其市值以股數乘當日上市／上櫃收盤價還原，並以上述共同區間及相鄰交易日行情驗證日期。[投信股票分頁典藏版本](https://github.com/nctuwanglin/active-etf/tree/631e19a600af4e4ab2c23cdd3dd6bd23a5429354/data/history) · [四位權重典藏版本](https://github.com/Alibuda5566/tw-active-etf-tracker/tree/838ee874769b11c6455059fcb59bdfcdd357f73d/data/history/daily_holdings)
 
+## 00404A 的歷史持股缺列
+
+聯博 2026 年 7 月、8 月及 11 月部分事後產生的歷史檔會漏列。11/11 的歷史檔僅列 35 檔、股票權重合計 64.32%，當日留存的完整清單有 50 檔。回補時依檔內基金代號及持股基準日定位當時的版本，逐檔比對投信 Excel 仍有的股數、兩位權重與市值。缺列須有當時留存的股數與權重，並以當日上市或上櫃收盤價、基金淨資產及相鄰快照交叉驗證。投信 Excel 的整股數可校正部分典藏將 JSON 浮點數截成整數造成的一股誤差。8/20 的快照需取 8/21 當日提交，後來同路徑的資料已更換。[聯博申購買回清單](https://www.abfunds.com.tw/zh-tw/etfs/pcf.TW00000404A5.html) · [8/18 當日留存](https://github.com/nctuwanglin/active-etf/blob/75f3ddd2364722f9d97fff72b129bb8c732d224d/data/history/2026-08-18.json) · [8/20 持股的存檔版本](https://github.com/Alibuda5566/tw-active-etf-tracker/blob/024552206aafc639a0ccb052c6b0dd0e011333fa/data/history/daily_holdings/2026-08-21.json)
+
 ## 已知例外：第一金 FSITC 仍走 API
 
 2026-08-05 實測結果：
