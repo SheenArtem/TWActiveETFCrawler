@@ -1,13 +1,14 @@
 """
 摩根投信 ETF 爬蟲模組
 直接下載 J.P. Morgan AM 在 AEM DAM 上發佈的 PCF (申購買回清單) Excel，
-從中解析出持股股數、市值、基準日期 (NAV Date)，依市值反推權重。
+採用股票明細與 NAV Date，以股票市值占基金淨資產的百分比計算公告權重。
 """
 import io
 import random
 import re
 import time
 from datetime import datetime
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 
@@ -18,6 +19,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .config import REQUEST_DELAY_MIN, REQUEST_DELAY_MAX, MAX_RETRIES
+from .stock_markets import market_of, normalize_code
 
 
 # 摩根投信 ETF 與其 ISIN (CUSIP) 對照表
@@ -196,8 +198,10 @@ class MorganScraper:
             logger.error(f"Morgan: cannot parse xlsx for {etf_code}: {e}")
             return []
 
-        ws = wb[wb.sheetnames[0]]
-        rows = list(ws.iter_rows(values_only=True))
+        try:
+            rows = list(wb.worksheets[0].values)
+        finally:
+            wb.close()
         if len(rows) < 4:
             logger.warning(f"Morgan: xlsx for {etf_code} has too few rows ({len(rows)})")
             return []
@@ -205,55 +209,63 @@ class MorganScraper:
         # 第 1 列：fund-level 欄位名
         # 第 2 列：fund-level 資料 (Record Type='H')
         # 第 3 列：constituent 欄位名
-        # 第 4 列起：D 列為個股
+        # 第 4 列起：D 列含股票、期貨、選擇權等標的。
         fund_header = rows[0]
         fund_data = rows[1]
         fund_row = dict(zip(fund_header, fund_data))
         actual_date, source_dated = self._extract_data_date(fund_row, date, etf_code)
-        estimated_total_mv = fund_row.get('Estimated Total Market Value') or 0
+        try:
+            net_assets = Decimal(str(fund_row.get('Estimated NAV')))
+            if not net_assets.is_finite() or net_assets <= 0:
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            logger.error(f"Morgan: missing or invalid Estimated NAV in PCF for {etf_code}")
+            return []
 
-        # 找 constituent 欄位 index
         cons_header = rows[2]
-        col = {name: idx for idx, name in enumerate(cons_header) if name}
-        required = ('Constituent Ticker', 'Constituent Description',
+        required = ('Constituent Type', 'Constituent Ticker', 'Constituent Description',
                     'Shares or PAR Amount', 'Market Value Base', 'Record Type')
         for k in required:
-            if k not in col:
+            if k not in cons_header:
                 logger.error(f"Morgan: missing column '{k}' in PCF xlsx for {etf_code}")
                 return []
 
         holdings = []
-        for raw in rows[3:]:
-            if not raw or raw[col['Record Type']] != 'D':
+        for line, raw in enumerate(rows[3:], start=4):
+            row = dict(zip(cons_header, raw))
+            if row.get('Record Type') != 'D':
                 continue
-            ticker = raw[col['Constituent Ticker']]
-            if not ticker:
+            kind = str(row.get('Constituent Type') or '').strip()
+            if not kind:
+                logger.error(f"Morgan: missing Constituent Type in PCF row {line} for {etf_code}")
+                return []
+            if kind.casefold() != 'equity':
                 continue
-            stock_code = str(ticker).strip()
-            stock_name = (raw[col['Constituent Description']] or '').strip()
-            shares_raw = raw[col['Shares or PAR Amount']]
-            mv_raw = raw[col['Market Value Base']]
+            ticker = row.get('Constituent Ticker')
+            if isinstance(ticker, float) and ticker.is_integer():
+                ticker = int(ticker)
+            stock_code = normalize_code(ticker)
+            if market_of(stock_code) is None:
+                logger.error(f"Morgan: invalid equity ticker in PCF row {line} for {etf_code}")
+                return []
             try:
-                shares = int(float(shares_raw)) if shares_raw is not None else 0
-            except (TypeError, ValueError):
-                shares = 0
-            try:
-                market_value = float(mv_raw) if mv_raw is not None else 0.0
-            except (TypeError, ValueError):
-                market_value = 0.0
-            weight = 0.0
-            if estimated_total_mv:
-                try:
-                    weight = round(market_value / float(estimated_total_mv) * 100, 4)
-                except (TypeError, ValueError, ZeroDivisionError):
-                    weight = 0.0
+                shares = Decimal(str(row.get('Shares or PAR Amount')))
+                market_value = Decimal(str(row.get('Market Value Base')))
+                if (not shares.is_finite() or shares < 0 or shares != shares.to_integral_value()
+                        or not market_value.is_finite() or market_value < 0):
+                    raise ValueError
+                # 同投信「基金資產 - 股票」公告的權重(%)，四捨五入至小數兩位。
+                weight = (market_value * 100 / net_assets).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            except (InvalidOperation, ValueError):
+                logger.error(f"Morgan: invalid equity amounts in PCF row {line} for {etf_code}")
+                return []
             holdings.append({
                 'etf_code': etf_code,
                 'stock_code': stock_code,
-                'stock_name': stock_name,
-                'shares': shares,
-                'market_value': market_value,
-                'weight': weight,
+                'stock_name': str(row.get('Constituent Description') or '').strip(),
+                'shares': int(shares),
+                'market_value': float(market_value),
+                'weight': float(weight),
                 'date': actual_date,
                 'source_dated': source_dated,
             })

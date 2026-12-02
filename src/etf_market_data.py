@@ -2,28 +2,28 @@
 ETF 市場資料模組 - 從證交所及 Yahoo Finance 取得 ETF 基金規模、市價、成交金額等資訊
 """
 import json
+import os
 import re
 import requests
 import time
 import urllib3
 from pathlib import Path
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from tempfile import mkstemp
 from typing import Dict, List, Any
 from loguru import logger
 from fake_useragent import UserAgent
 
-# TWSE 的 SSL 憑證在某些環境下會驗證失敗，停用警告
+from .trading_calendar import last_trading_day
+
+# Yahoo 基金概況請求沿用既有的憑證處理。
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 class ETFMarketDataFetcher:
     """從 TWSE 取得 ETF 市場資料（市價、成交金額、漲跌等）"""
 
-    # TWSE OpenData API - 每日收盤行情（全部）
-    TWSE_STOCK_DAY_ALL_URL = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
-
-    # TWSE 即時行情 API
-    TWSE_STOCK_INFO_URL = "https://mis.twse.com.tw/stock/api/getStockInfo.jsp"
+    TWSE_DAILY_QUOTES_URL = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
 
     def __init__(self, output_dir: Path = None):
         self.output_dir = output_dir or Path("docs")
@@ -38,92 +38,57 @@ class ETFMarketDataFetcher:
             "Referer": "https://www.twse.com.tw/",
         }
 
-    def fetch_stock_day_all(self) -> Dict[str, Dict[str, Any]]:
-        """
-        從 TWSE OpenData 取得所有上市股票/ETF 每日收盤行情
+    def fetch_stock_day_all(self, quote_day: date | None = None) -> Dict[str, Dict[str, Any]]:
+        """取證交所指定交易日的 ETF 收盤行情，所有價量取自同一張表。"""
+        if quote_day is None:
+            # 與 main.py 班次同一天。Runner 的 UTC 晚班可能在台灣隔日清晨才執行。
+            quote_day = datetime.now().date()
+        target = last_trading_day(quote_day)
+        requested = target.strftime("%Y%m%d")
+        response = requests.get(
+            self.TWSE_DAILY_QUOTES_URL,
+            params={"date": requested, "type": "0099P", "response": "json"},
+            headers=self._get_headers(),
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("stat") != "OK" or payload.get("date") != requested:
+            raise ValueError(f"TWSE has no dated closing report for {target}: "
+                             f"{payload.get('stat')} (date={payload.get('date')})")
+        source_date = datetime.strptime(payload["date"], "%Y%m%d").date().isoformat()
+        fields = {"證券代號", "證券名稱", "成交股數", "成交金額", "成交筆數", "開盤價",
+                  "最高價", "最低價", "收盤價", "漲跌(+/-)", "漲跌價差"}
+        table = next((t for t in payload.get("tables", [])
+                      if fields.issubset(t.get("fields", []))), None)
+        if not table or not table.get("data"):
+            raise ValueError(f"TWSE ETF closing table is missing for {source_date}")
 
-        Returns:
-            Dict[str, Dict]: 證券代號 -> 行情資料
-        """
-        logger.info("Fetching STOCK_DAY_ALL from TWSE OpenData")
+        def number(value, parse=float):
+            text = str(value).strip().replace(",", "")
+            return None if text in ("", "--", "---") else parse(text)
 
-        try:
-            resp = requests.get(
-                self.TWSE_STOCK_DAY_ALL_URL,
-                headers=self._get_headers(),
-                timeout=30,
-                verify=False,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-
-            results = {}
-            for item in data:
-                code = item.get("Code", "")
-                results[code] = {
-                    "name": item.get("Name", ""),
-                    "trade_volume": int(item.get("TradeVolume", "0") or "0"),
-                    "trade_value": int(item.get("TradeValue", "0") or "0"),
-                    "close": float(item.get("ClosingPrice", "0") or "0"),
-                    "change": float(item.get("Change", "0") or "0"),
-                    "open": float(item.get("OpeningPrice", "0") or "0"),
-                    "high": float(item.get("HighestPrice", "0") or "0"),
-                    "low": float(item.get("LowestPrice", "0") or "0"),
-                    "transaction": int(item.get("Transaction", "0") or "0"),
-                }
-
-            logger.info(f"Fetched STOCK_DAY_ALL: {len(results)} records")
-            return results
-
-        except Exception as e:
-            logger.error(f"Failed to fetch STOCK_DAY_ALL: {e}")
-            return {}
-
-    def fetch_realtime_price(self, etf_codes: List[str]) -> Dict[str, Dict]:
-        """
-        從 TWSE 即時行情取得 ETF 市價
-
-        Args:
-            etf_codes: ETF 代碼列表
-
-        Returns:
-            Dict[str, Dict]: ETF 代碼 -> 行情資料
-        """
-        ex_ch = "|".join(f"tse_{code}.tw" for code in etf_codes)
-
-        logger.info(f"Fetching realtime price for {len(etf_codes)} ETFs")
-
-        try:
-            resp = requests.get(
-                self.TWSE_STOCK_INFO_URL,
-                params={"ex_ch": ex_ch},
-                headers=self._get_headers(),
-                timeout=30,
-                verify=False,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-
-            results = {}
-            for item in data.get("msgArray", []):
-                code = item.get("c", "")
-                results[code] = {
-                    "price": item.get("z", "-"),       # 成交價
-                    "yesterday": item.get("y", "-"),    # 昨收
-                    "open": item.get("o", "-"),         # 開盤價
-                    "high": item.get("h", "-"),         # 最高
-                    "low": item.get("l", "-"),          # 最低
-                    "volume": item.get("v", "-"),       # 成交量（張）
-                    "name": item.get("n", ""),          # 名稱
-                    "full_name": item.get("nf", ""),    # 全名
-                }
-
-            logger.info(f"Fetched realtime price for {len(results)} ETFs")
-            return results
-
-        except Exception as e:
-            logger.error(f"Failed to fetch realtime price: {e}")
-            return {}
+        quotes = {}
+        for cells in table["data"]:
+            row = dict(zip(table["fields"], cells, strict=True))
+            close = number(row["收盤價"])
+            sign = re.sub(r"<[^>]+>", "", row["漲跌(+/-)"]).strip()
+            # 證交所 X 表示不比價，無成交亦無收盤漲跌。
+            change = None
+            if close is not None and sign in ("+", "-", ""):
+                delta = number(row["漲跌價差"])
+                if delta is not None:
+                    change = -delta if sign == "-" else delta
+            quotes[row["證券代號"]] = {
+                "name": row["證券名稱"], "quote_date": source_date,
+                "open": number(row["開盤價"]), "high": number(row["最高價"]),
+                "low": number(row["最低價"]), "close": close, "change": change,
+                "trade_volume": number(row["成交股數"], int),
+                "trade_value": number(row["成交金額"], int),
+                "transaction": number(row["成交筆數"], int),
+            }
+        logger.info(f"Fetched TWSE ETF closing quotes for {source_date}: {len(quotes)}")
+        return quotes
 
     def fetch_yahoo_fund_size(self, etf_codes: List[str]) -> Dict[str, Dict[str, Any]]:
         """
@@ -196,126 +161,40 @@ class ETFMarketDataFetcher:
 
     def get_etf_market_data(self, tracked_etf_codes: List[str]) -> List[Dict[str, Any]]:
         """
-        取得追蹤中 ETF 的完整市場資料
-
-        Args:
-            tracked_etf_codes: 追蹤中的 ETF 代碼列表
-
-        Returns:
-            List[Dict]: 每檔 ETF 的市場資料，按成交金額降序排列
+        取得追蹤中的 ETF 逐檔收盤行情與基金規模，各自附來源日期。
+        回傳清單以基金規模、成交金額降序排列。
         """
-        tracked_set = set(tracked_etf_codes)
-        etf_map = {}
-
-        # 1. 從 STOCK_DAY_ALL 取得前一交易日收盤行情
-        day_all = self.fetch_stock_day_all()
-        for code in tracked_set:
-            if code in day_all:
-                d = day_all[code]
-                etf_map[code] = {
-                    "etf_code": code,
-                    "etf_name": d["name"],
-                    "price": d["close"],
-                    "change": d["change"],
-                    "change_pct": round(d["change"] / (d["close"] - d["change"]) * 100, 2)
-                        if (d["close"] - d["change"]) != 0 else 0,
-                    "trade_value": d["trade_value"],          # 成交金額（元）
-                    "trade_value_billion": round(d["trade_value"] / 1e8, 2),  # 成交金額（億元）
-                    "trade_volume": d["trade_volume"],        # 成交股數
-                    "trade_volume_lots": d["trade_volume"] // 1000,  # 成交張數
-                    "high": d["high"],
-                    "low": d["low"],
-                }
-
-        # 2. 用即時行情補充/更新資料
-        realtime = self.fetch_realtime_price(list(tracked_set))
-        for code, rt in realtime.items():
-            if code not in tracked_set:
-                continue
-
-            rt_price = 0
-            if rt["price"] != "-":
-                try:
-                    rt_price = float(rt["price"])
-                except ValueError:
-                    pass
-
-            rt_yesterday = 0
-            if rt["yesterday"] != "-":
-                try:
-                    rt_yesterday = float(rt["yesterday"])
-                except ValueError:
-                    pass
-
-            if code in etf_map:
-                # 用即時價格更新（如果有更新的數據）
-                if rt_price > 0:
-                    etf_map[code]["price"] = rt_price
-                    if rt_yesterday > 0:
-                        change = round(rt_price - rt_yesterday, 2)
-                        etf_map[code]["change"] = change
-                        etf_map[code]["change_pct"] = round(change / rt_yesterday * 100, 2)
-            else:
-                # 日收盤資料中沒有的 ETF，用即時行情建立
-                change = round(rt_price - rt_yesterday, 2) if rt_price > 0 and rt_yesterday > 0 else 0
-                change_pct = round(change / rt_yesterday * 100, 2) if rt_yesterday > 0 else 0
-                etf_map[code] = {
-                    "etf_code": code,
-                    "etf_name": rt.get("name", code),
-                    "price": rt_price,
-                    "change": change,
-                    "change_pct": change_pct,
-                    "trade_value": 0,
-                    "trade_value_billion": 0,
-                    "trade_volume": 0,
-                    "trade_volume_lots": int(rt["volume"]) if rt["volume"] != "-" else 0,
-                    "high": float(rt["high"]) if rt["high"] != "-" else 0,
-                    "low": float(rt["low"]) if rt["low"] != "-" else 0,
-                }
-
-        # 3. 從 Yahoo Finance 取得基金規模（totalAssets）
-        yahoo_data = self.fetch_yahoo_fund_size(list(tracked_set))
-        for code, yd in yahoo_data.items():
-            if code in etf_map:
-                etf_map[code]["aum"] = yd["total_assets"]
-                etf_map[code]["aum_billion"] = yd["total_assets_billion"]
-                etf_map[code]["aum_date"] = yd["total_assets_date"]
-            elif code in tracked_set:
-                etf_map[code] = {
-                    "etf_code": code,
-                    "etf_name": code,
-                    "price": 0, "change": 0, "change_pct": 0,
-                    "trade_value": 0, "trade_value_billion": 0,
-                    "trade_volume": 0, "trade_volume_lots": 0,
-                    "high": 0, "low": 0,
-                    "aum": yd["total_assets"],
-                    "aum_billion": yd["total_assets_billion"],
-                    "aum_date": yd["total_assets_date"],
-                }
-
-        # 4. 確保所有追蹤的 ETF 都有記錄
-        for code in tracked_set:
-            if code not in etf_map:
-                etf_map[code] = {
-                    "etf_code": code,
-                    "etf_name": code,
-                    "price": 0, "change": 0, "change_pct": 0,
-                    "trade_value": 0, "trade_value_billion": 0,
-                    "trade_volume": 0, "trade_volume_lots": 0,
-                    "high": 0, "low": 0,
-                    "aum": 0, "aum_billion": 0, "aum_date": "",
-                }
-            # 確保 aum 欄位存在
-            etf_map[code].setdefault("aum", 0)
-            etf_map[code].setdefault("aum_billion", 0)
-            etf_map[code].setdefault("aum_date", "")
-
-        # 5. 按基金規模降序排列（AUM 優先；若無 AUM 則按成交金額）
-        result = sorted(
-            etf_map.values(),
-            key=lambda x: (x.get("aum_billion", 0), x.get("trade_value", 0)),
-            reverse=True,
-        )
+        tracked = sorted(set(tracked_etf_codes))
+        if not tracked:
+            return []
+        quotes = self.fetch_stock_day_all()
+        if not any(code in quotes for code in tracked):
+            raise ValueError("TWSE closing report contains none of the tracked ETFs")
+        fund_sizes = self.fetch_yahoo_fund_size(tracked)
+        result = []
+        for code in tracked:
+            quote = quotes.get(code, {})
+            close = quote.get("close")
+            change = quote.get("change")
+            previous = close - change if close is not None and change is not None else None
+            volume = quote.get("trade_volume")
+            value = quote.get("trade_value")
+            size = fund_sizes.get(code, {})
+            result.append({
+                "etf_code": code, "etf_name": quote.get("name", code),
+                "quote_date": quote.get("quote_date"),
+                "open": quote.get("open"), "price": close, "change": change,
+                "change_pct": round(change / previous * 100, 2) if previous else None,
+                "trade_value": value,
+                "trade_value_billion": round(value / 1e8, 2) if value is not None else None,
+                "trade_volume": volume,
+                "trade_volume_lots": volume // 1000 if volume is not None else None,
+                "high": quote.get("high"), "low": quote.get("low"),
+                "aum": size.get("total_assets", 0),
+                "aum_billion": size.get("total_assets_billion", 0),
+                "aum_date": size.get("total_assets_date", ""),
+            })
+        result.sort(key=lambda row: (row["aum_billion"], row["trade_value"] or 0), reverse=True)
 
         logger.info(f"Compiled market data for {len(result)} tracked ETFs")
         return result
@@ -350,8 +229,14 @@ class ETFMarketDataFetcher:
         }
 
         output_file = self.output_dir / "etf_market_data.json"
-        with open(output_file, "w", encoding="utf-8") as f:
-            json.dump(output, f, ensure_ascii=False, indent=2)
+        descriptor, name = mkstemp(dir=self.output_dir, prefix=".etf-market-data-", suffix=".tmp")
+        temporary = Path(name)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(output, f, ensure_ascii=False, indent=2, allow_nan=False)
+            temporary.replace(output_file)
+        finally:
+            temporary.unlink(missing_ok=True)
 
         logger.info(f"ETF market data saved to {output_file}")
         return output_file

@@ -233,11 +233,11 @@ def check_batch2_parsers():
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.append(["Record Type", "Valuation Date", "NAV Date", "Estimated Total Market Value"])
+    ws.append(["Record Type", "Valuation Date", "NAV Date", "Estimated NAV"])
     ws.append(["H", "20261027", "20261022", 1000000])
-    ws.append(["Record Type", "Constituent Ticker", "Constituent Description",
+    ws.append(["Record Type", "Constituent Type", "Constituent Ticker", "Constituent Description",
                "Shares or PAR Amount", "Market Value Base"])
-    ws.append(["D", "2330", "TAIWAN SEMICONDUCTOR", 1000, 250000])
+    ws.append(["D", "Equity", "2330", "TAIWAN SEMICONDUCTOR", 1000, 250000])
     buf = io.BytesIO()
     wb.save(buf)
     m_scraper = MorganScraper()

@@ -25,6 +25,9 @@ data_date 的列，再走現行的產生器。寫回之前逐檔核對：沒指�
     # 某檔的資料日期不動，但那一天的內容在 DB 裡修過（例如刪掉不該存在的列、改了名稱對照表）
     python scripts/pinned_reports.py --refresh 00994A --from 2026-08-05 --to 2026-10-22
 
+    # 以發布時的持股重畫 TXT 與 Markdown；只改文字格式時保留發布時間
+    python scripts/pinned_reports.py --rewrite-text --from 2026-02-04
+
     # 補一份當天沒有產生的報表（每檔取不晚於那一天的最新資料）
     python scripts/pinned_reports.py --create 2026-05-26
 
@@ -120,13 +123,14 @@ def _source_etfs(source_db: Path) -> List[str]:
         con.close()
 
 
-def _with_timestamps_of(new_markdown: str, published_markdown: str) -> str:
-    """把 Markdown 裡的兩個時間戳換成發布版的值（只用來比對內容是否相同）。"""
+def _with_timestamps_of(new_markdown: str, published_markdown: str, update_time: str) -> str:
+    """保留 Markdown 原有的發布時間。缺少原檔時使用同一份 JSON 的更新時間。"""
     for pattern in (r"^> 最後更新：(.+)$", r"^- 報告生成時間：(.+)$"):
         old = re.search(pattern, published_markdown, flags=re.M)
         new = re.search(pattern, new_markdown, flags=re.M)
-        if old and new:
-            new_markdown = new_markdown[:new.start(1)] + old.group(1) + new_markdown[new.end(1):]
+        if new:
+            stamp = old.group(1) if old else update_time
+            new_markdown = new_markdown[:new.start(1)] + stamp + new_markdown[new.end(1):]
     return new_markdown
 
 
@@ -141,6 +145,7 @@ def regenerate(
     refresh_etfs: Iterable[str] = (),
     create_missing: bool = False,
     keep_going: bool = False,
+    rewrite_text: bool = False,
 ) -> List[dict]:
     """
     重生 report_dates 這幾份報表（由舊到新處理）。
@@ -158,6 +163,7 @@ def regenerate(
         create_missing: 沒有發布過的日期是否補產生（每檔取不晚於那一天的最新資料）。預設略過。
         keep_going: 有一份沒通過核對時是否繼續處理後面的日期（盤點用）。預設停下來：後面的報表
             要拿前一份的資料日期判斷哪些 ETF 沒有新資料。
+        rewrite_text: 資料相同時也更新格式已變的 TXT／Markdown，沿用發布時的時間戳。
 
     Returns:
         每份報表一筆：{date, status, problems, notes, changed, identical_bytes, summary}。status 為
@@ -281,6 +287,7 @@ def regenerate(
                 # 暫存輸出目錄沒有已發布的日期對照與快照。
                 fresh[new_html] = _lf(render_report_page(data, docs_dir))
 
+            text_updates = {}
             if not creating:
                 # 逐位元組比對：把時間戳換回發布版的值再比
                 kept = dict(data, update_time=published.get("update_time", data["update_time"]))
@@ -288,11 +295,16 @@ def regenerate(
                 comparable = {
                     new_json: _lf(json.dumps(kept, ensure_ascii=False, indent=2)),
                     new_html: _lf(render_report_page(kept, docs_dir)),
-                    new_md: _lf(_with_timestamps_of(new_md.read_text(encoding="utf-8"), published_md)),
+                    new_md: _lf(_with_timestamps_of(new_md.read_text(encoding="utf-8"), published_md,
+                                                    kept["update_time"])),
                     new_txt: fresh[new_txt],
                 }
-                result["identical_bytes"] = all(
-                    dst.exists() and comparable[src] == dst.read_bytes().replace(b"\r\n", b"\n") for src, dst in pairs)
+                differing = {src for src, dst in pairs
+                             if not dst.exists() or comparable[src] != dst.read_bytes().replace(b"\r\n", b"\n")}
+                result["identical_bytes"] = not differing
+                if rewrite_text:
+                    text_updates = {dst: comparable[src] for src, dst in pairs
+                                    if src in (new_txt, new_md) and src in differing}
             result.update(problems=problems, notes=notes,
                           summary=(published.get("summary"), data.get("summary")))
             if problems:
@@ -305,7 +317,14 @@ def regenerate(
             content_same = (not creating and not notes
                             and _strip(published.get("summary")) == _strip(data.get("summary")))
             if content_same:
-                result["status"] = "unchanged"
+                if text_updates:
+                    notes.append("更新文字格式並保留發布時間：" + "、".join(p.name for p in text_updates))
+                    if write:
+                        for dst, content in text_updates.items():
+                            dst.write_bytes(content)
+                    result.update(status="written" if write else "verified", changed=True)
+                else:
+                    result["status"] = "unchanged"
             elif not write:
                 result.update(status="verified", changed=True)
             else:
@@ -352,6 +371,7 @@ def main() -> int:
     parser.add_argument("--etf", action="append", default=[], help="要用 DB 現在內容的 ETF 代號（可重複）")
     parser.add_argument("--refresh", action="append", default=[],
                         help="資料日期不動、但內容在 DB 裡修過的 ETF 代號（可重複）")
+    parser.add_argument("--rewrite-text", action="store_true", help="逐檔來源日期固定時也更新 TXT／Markdown 格式")
     parser.add_argument("--from", dest="first", help="第一個報表日期（含）")
     parser.add_argument("--to", dest="last", help="最後一個報表日期（含），預設到最新一份")
     parser.add_argument("--control", nargs="+", metavar="DATE",
@@ -380,11 +400,11 @@ def main() -> int:
         results = regenerate(args.create, db_path=Path(args.db), write=not args.dry_run, create_missing=True)
         return 0 if print_results(results) else 1
 
-    if not (args.etf or args.refresh) or not args.first:
-        parser.error("要給 --etf 或 --refresh，以及 --from（或用 --control、--create）")
+    if not (args.etf or args.refresh or args.rewrite_text) or not args.first:
+        parser.error("要給 --etf、--refresh 或 --rewrite-text，以及 --from（或用 --control、--create）")
     dates = [d for d in published_dates() if d >= args.first and (not args.last or d <= args.last)]
     results = regenerate(dates, args.etf, db_path=Path(args.db), write=not args.dry_run,
-                         refresh_etfs=args.refresh)
+                         refresh_etfs=args.refresh, rewrite_text=args.rewrite_text)
     return 0 if print_results(results) else 1
 
 
