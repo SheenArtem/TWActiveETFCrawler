@@ -155,8 +155,14 @@ test('saved reports reproduce the mobile prototype cases, including offshore sto
     const earlier = await api.getDay('2026-11-18');
     const ab = earlier.funds.find(fund => fund.code === '00404A');
     assert.deepEqual([ab.previousDate, ab.date, ab.comparison, ab.changes.length],
-        ['2026-11-10', '2026-11-18', 'interval', 24]);
+        ['2026-11-17', '2026-11-18', 'daily', 0]);
     assert.ok(earlier.stocks.every(stock => stock.flows.every(flow => flow.fundCode !== '00404A')));
+    const restored = await api.getDay('2026-11-12');
+    const changed = restored.funds.find(fund => fund.code === '00404A');
+    assert.deepEqual([changed.previousDate, changed.comparison, changed.changes.length],
+        ['2026-11-11', 'daily', 2]);
+    const flow = restored.stocks.find(stock => stock.code === '8016').flows.find(item => item.fundCode === '00404A');
+    assert.equal(flow.delta, 23);
     // The old report rounded both 1,002 and 1,003 shares to 1.00 lots and labelled the difference down.
     const february = await api.getDay('2026-02-06');
     const small = february.funds.find(fund => fund.code === '00994A').changes.find(row => row.code === '4904');
