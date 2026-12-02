@@ -114,7 +114,7 @@ class MorganScraper:
 
     @staticmethod
     def _published_weights(content: bytes, data_date: str, holdings: List[Dict[str, Any]]) -> Dict[str, Decimal]:
-        """逐檔核對投信股票分頁及 PCF；資料日、股數或市值不符時拒收。"""
+        """核對同日投信公告；股數若逢調整，以相同市值及 NAV 權重交叉確認。"""
         wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True, read_only=True)
         try:
             rows = iter(wb['基金資產 - 股票'].values)
@@ -140,10 +140,18 @@ class MorganScraper:
                     raise ValueError(f'unrecognized published weight for {code}')
                 weight = Decimal(raw_weight[:-1])
                 # 歷史分頁的金額列印至整元，PCF 保留小數。
-                if (shares != expected[code]['shares'] or not market_value.is_finite()
+                if (not shares.is_finite() or shares < 0 or shares != shares.to_integral_value()
+                        or not market_value.is_finite()
                         or abs(market_value - Decimal(str(expected[code]['market_value']))) > Decimal('0.5')
                         or not weight.is_finite() or weight < 0):
                     raise ValueError(f'equity worksheet data differs for {code}')
+                if shares != expected[code]['shares']:
+                    if weight != Decimal(str(expected[code]['weight'])):
+                        raise ValueError(f'equity worksheet shares and NAV weight both differ for {code}')
+                    logger.warning(
+                        f"Morgan {data_date} {code}: daily PCF shares {expected[code]['shares']} "
+                        f"differ from published worksheet shares {shares}; market value and weight agree"
+                    )
                 published[code] = weight
             if published.keys() != expected.keys() or len(published) != len(holdings):
                 raise ValueError('equity worksheet and daily PCF contain different sets of stocks')

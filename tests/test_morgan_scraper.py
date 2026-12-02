@@ -8,15 +8,17 @@ from src.morgan_scraper import MorganScraper
 
 
 class MorganPCFTest(unittest.TestCase):
-    def parse(self, *, nav=4393084001.51815, classification='Constituent Type', extra_rows=(), published=None):
+    def parse(self, *, nav=4393084001.51815, classification='Constituent Type', extra_rows=(),
+              published=None, nav_date=20261201, valuation_date=20261202,
+              equity=('D', 'Equity', '2330', 'TSMC', 388000, 884640000)):
         book = openpyxl.Workbook()
         sheet = book.active
         sheet.append(['Record Type', 'NAV Date', 'Valuation Date', 'Estimated NAV',
                       'Estimated Total Market Value'])
-        sheet.append(['H', 20261201, 20261202, nav, 4304471484])
+        sheet.append(['H', nav_date, valuation_date, nav, 4304471484])
         sheet.append(['Record Type', classification, 'Constituent Ticker',
                       'Constituent Description', 'Shares or PAR Amount', 'Market Value Base'])
-        sheet.append(['D', 'Equity', '2330', 'TSMC', 388000, 884640000])
+        sheet.append(equity)
         for row in extra_rows:
             sheet.append(row)
         output = io.BytesIO()
@@ -24,16 +26,16 @@ class MorganPCFTest(unittest.TestCase):
         book.close()
         with (patch.object(MorganScraper, '_download_pcf', return_value=output.getvalue()),
               patch.object(MorganScraper, '_download_equity_sheet', return_value=published)):
-            return MorganScraper().get_etf_holdings('00401A', '2026-12-02')
+            return MorganScraper().get_etf_holdings('00401A', MorganScraper._parse_valuation_date(valuation_date))
 
     @staticmethod
-    def published(date='2026-12-01', code='2330', shares='388,000'):
+    def published(date='2026-12-01', code='2330', shares='388,000', value='884,640,000', weight='20.13%'):
         book = openpyxl.Workbook()
         sheet = book.active
         sheet.title = '基金資產 - 股票'
         sheet.append([f'基金資產 - 股票 ({date})'])
         sheet.append(['股票代碼', '股數', '金額', '權重(%)'])
-        sheet.append([code, shares, '884,640,000', '20.13%'])
+        sheet.append([code, shares, value, weight])
         output = io.BytesIO()
         book.save(output)
         book.close()
@@ -64,6 +66,17 @@ class MorganPCFTest(unittest.TestCase):
                        self.published(shares='390,000'), b'not an xlsx'):
             with self.subTest(size=len(source)):
                 self.assertEqual(self.parse(published=source), [])
+
+    def test_split_adjusted_shares_require_matching_stock_value_and_nav_weight(self):
+        # 2026-08-07 寶雅，兩份投信檔的股數差十倍，市值與公告權重一致。
+        pcf = dict(nav=2992413651, nav_date=20260807, valuation_date=20260810,
+                   equity=('D', 'Equity', '5904', 'POYA', 270000, 19440000))
+        sheet = dict(date='2026-08-07', code='5904', shares='27,000', value='19,440,000', weight='0.65%')
+        rows = self.parse(**pcf, published=self.published(**sheet))
+        self.assertEqual([(r['shares'], r['weight'], r['date']) for r in rows], [(270000, 0.65, '2026-08-07')])
+        for mismatch in ({'weight': '0.64%'}, {'value': '19,430,000'}):
+            with self.subTest(mismatch=mismatch):
+                self.assertEqual(self.parse(**pcf, published=self.published(**(sheet | mismatch))), [])
 
     def test_invalid_equity_rejects_whole_snapshot(self):
         for ticker, shares, value in [(None, 1, 10), ('2454', None, 10), ('2454', 1, None)]:
