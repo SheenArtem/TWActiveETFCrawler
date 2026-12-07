@@ -131,6 +131,18 @@ jobs:
         run: |
           python main.py --stats
 
+      # 回頭重判前幾份報表的除權調整(2026-12-07 加): 除權調整的判定跨 ETF(同一資料日、兩家以上投信同比例變動),
+      # 固定晚一天進資料庫的來源(第一金、00988A)在別檔的報表發布時還沒有同日持股,判定不成立,那一列就照買賣發布;
+      # 隔天資料進來,沒有這一步就不會有人回頭改前一份報表。這一步用剛更新的 DB 重判最新一份之前的 3 份報表
+      # (各檔資料日期固定在發布當時),只差在判定的才寫回 docs/ 與 reports/。
+      # 放在 commit 之前: 改判的報表跟當天的資料一起提交。continue-on-error: 這一步出例外也不可以擋住
+      # 當天資料的 commit(舊報表對不上只會印成 warning,結束碼本來就是 0)。
+      - name: Re-judge ex-rights adjustments in recent reports
+        if: steps.guard.outputs.skip != 'true'
+        continue-on-error: true
+        run: |
+          python scripts/pinned_reports.py --rejudge
+
       - name: Commit and push changes
         if: steps.guard.outputs.skip != 'true'
         run: |
@@ -145,6 +157,10 @@ jobs:
       # 沒有這一步時,來源改版或被擋只會在 log 留一行 ERROR,班次照樣是綠的——2026-11 中信、聯博、
       # 兆豐各停更 2-5 週都沒被發現。放在 commit/push 之後,班次變紅不影響當天抓到的資料入庫。
       # STALE_IGNORE(repo 變數): 已知抓不到、不要每天變紅的 ETF(逗號分隔),照樣會印成 warning。預設不忽略任何一檔。
+      #
+      # 基金規模也看(2026-12-07 加): 持股照常更新、但規模已經連續 3 個持股資料日沒有新值的 ETF,同樣讓班次失敗。
+      # 規模取自各投信的清單,來源改版時常常只有規模那一欄抓不到,持股不受影響,沒有這一項就沒人會發現。
+      # STALE_IGNORE 兩種檢查共用;資料庫還沒有任何規模(剛上線)時不檢查。
       #
       # 兆豐 00996A 在 runner 上抓不到(被 Akamai 依來源 IP 擋),改由開發機的 Windows 排程每天補
       # (scripts/local_megafunds_job.ps1,見 .ai/guides/data-sources.md)。這一步因此也是那個排程的警報:

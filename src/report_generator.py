@@ -51,7 +51,12 @@ class HTMLReportGenerator:
         Returns:
             dict: 包含所有圖表資料的字典
         """
-        total_changes = sum(len(changes) for changes in changes_dict.values())
+        # 除權調整（配股、分割）不是買賣：只列在各檔的 adjusted，不計入任何異動統計
+        adjusted_by_etf = {code: [c for c in changes if c.change_type == 'ADJUSTED']
+                           for code, changes in changes_dict.items()}
+        adjusted_only = {code for code, changes in changes_dict.items()
+                         if changes and len(adjusted_by_etf[code]) == len(changes)}
+        total_changes = sum(len(changes) - len(adjusted_by_etf[code]) for code, changes in changes_dict.items())
 
         def report_lots(shares, lots):
             # 每一股等於 0.001 張／千股。歷史格式保留原先的兩位小數。
@@ -62,14 +67,23 @@ class HTMLReportGenerator:
                 return change.change_type == 'SHARES_UP'
             return change.lots_diff > 0
         
+        def rebased(change):
+            # 除權後再買賣：old_lots 是除權調整後的基準、diff 是實際買賣，另附比例與調整前的原持股
+            if change.adjustment_ratio is None:
+                return {}
+            return {'adjustment_ratio': round(change.adjustment_ratio, 6),
+                    'unadjusted_old_lots': report_lots(change.unadjusted_old_shares, change.unadjusted_old_lots)}
+        
         # 1. 變動分布數據（圓餅圖）
         change_distribution = []
         for etf_code, changes in sorted(changes_dict.items()):
+            if etf_code in adjusted_only:
+                continue
             etf_name = etf_info_dict.get(etf_code, etf_code)
             change_distribution.append({
                 'etf_code': etf_code,
                 'etf_name': etf_name,
-                'count': len(changes)
+                'count': len(changes) - len(adjusted_by_etf[etf_code])
             })
         
         # 2. 熱門調整股票統計
@@ -154,13 +168,13 @@ class HTMLReportGenerator:
             # 分類變動
             added = [c for c in changes if c.change_type == 'ADDED']
             removed = [c for c in changes if c.change_type == 'REMOVED']
-            modified = [c for c in changes if c.change_type not in ['ADDED', 'REMOVED']]
+            modified = [c for c in changes if c.change_type not in ['ADDED', 'REMOVED', 'ADJUSTED']]
 
             etf_changes = {
                 'etf_code': etf_code,
                 'etf_name': etf_name,
                 'data_date': holdings_date_map.get(etf_code, None if report_schema >= 2 else date),
-                'total_changes': len(changes),
+                'total_changes': len(changes) - len(adjusted_by_etf[etf_code]),
                 # market：'TW' 或 Bloomberg 市場後綴（US/JP/KS…）。海外成分股（00988A）的
                 # lots 數值同樣是 股數/1000，但單位是「千股」不是「張」，前端據此換單位名稱。
                 'added': [
@@ -189,11 +203,24 @@ class HTMLReportGenerator:
                         'old_lots': report_lots(c.old_shares, c.old_lots),
                         'new_lots': report_lots(c.new_shares, c.new_lots),
                         'diff': report_lots(c.shares_diff, c.lots_diff),
-                        'direction': 'up' if increases(c) else 'down'
+                        'direction': 'up' if increases(c) else 'down',
+                        **rebased(c)
                     }
                     for c in modified
                 ]
             }
+            if adjusted_by_etf[etf_code]:
+                etf_changes['adjusted'] = [
+                    {
+                        'stock_code': c.stock_code,
+                        'stock_name': c.stock_name,
+                        'market': market_of(c.stock_code),
+                        'old_lots': report_lots(c.old_shares, c.old_lots),
+                        'new_lots': report_lots(c.new_shares, c.new_lots),
+                        'ratio': round(c.adjustment_ratio, 6)
+                    }
+                    for c in adjusted_by_etf[etf_code]
+                ]
             detailed_changes.append(etf_changes)
         
         data = {
@@ -202,7 +229,7 @@ class HTMLReportGenerator:
             # 舊寫法 datetime.now()+8h 假設主機為 UTC，在本機(已是 UTC+8)會多加 8 小時變成隔日。
             'update_time': datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S'),  # 台北時間 (UTC+8)
             'summary': {
-                'total_etfs': len(changes_dict),
+                'total_etfs': len(changes_dict) - len(adjusted_only),
                 'total_changes': total_changes
             },
             'change_distribution': change_distribution,
