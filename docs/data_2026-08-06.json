@@ -1,9 +1,9 @@
 {
   "date": "2026-08-06",
-  "update_time": "2026-12-02 19:42:56",
+  "update_time": "2026-12-05 00:29:56",
   "summary": {
     "total_etfs": 18,
-    "total_changes": 171
+    "total_changes": 170
   },
   "change_distribution": [
     {
@@ -39,7 +39,7 @@
     {
       "etf_code": "00408A",
       "etf_name": "主動第一金優股息",
-      "count": 9
+      "count": 8
     },
     {
       "etf_code": "00981A",
@@ -1242,7 +1242,7 @@
       "etf_code": "00408A",
       "etf_name": "主動第一金優股息",
       "data_date": "2026-08-05",
-      "total_changes": 9,
+      "total_changes": 8,
       "added": [
         {
           "stock_code": "2303",
@@ -1268,15 +1268,6 @@
           "new_lots": 75.0,
           "diff": -75.0,
           "direction": "down"
-        },
-        {
-          "stock_code": "2801",
-          "stock_name": "彰銀",
-          "market": "TW",
-          "old_lots": 600.0,
-          "new_lots": 615.0,
-          "diff": 15.0,
-          "direction": "up"
         },
         {
           "stock_code": "3653",
@@ -1322,6 +1313,16 @@
           "new_lots": 63.0,
           "diff": 23.0,
           "direction": "up"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "2801",
+          "stock_name": "彰銀",
+          "market": "TW",
+          "old_lots": 600.0,
+          "new_lots": 615.0,
+          "ratio": 1.025
         }
       ]
     },

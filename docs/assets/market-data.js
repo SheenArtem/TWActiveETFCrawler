@@ -36,6 +36,26 @@ export async function getIndex() {
     return [...new Set(index.map(row => dateValue(row.date)).filter(Boolean))].sort().reverse();
 }
 
+// Every ex-rights adjustment (stock dividend, split) in the index: the fund, its holdings
+// date and the ratio applied to its earlier shares. One fund's event is listed once.
+export async function getAdjustments() {
+    const index = await readFile('reports_index.json');
+    const seen = new Set();
+    const result = [];
+    for (const report of index) {
+        for (const row of report.adjustments || []) {
+            const stock = stockIdentity({stock_code: row.stock});
+            const date = dateValue(row.date);
+            const ratio = numeric(row.ratio);
+            const key = [row.etf, date, stock?.code].join('|');
+            if (typeof row.etf !== 'string' || !stock || !date || !(ratio > 0) || seen.has(key)) continue;
+            seen.add(key);
+            result.push({etf: row.etf, date, code: stock.code, ratio});
+        }
+    }
+    return result;
+}
+
 function reportFile(date) {
     return readFile('data_' + date + '.json');
 }
@@ -69,10 +89,42 @@ function changesOf(entry) {
             const delta = group === 'modified' && numeric(row.diff) !== null
                 ? row.diff : amount(newLots - oldLots);
             const kind = group === 'modified' ? (delta === 0 ? 'adjusted' : delta > 0 ? 'increased' : 'decreased') : group;
-            result.push({...stock, old: oldLots, new: newLots, delta, kind});
+            const change = {...stock, old: oldLots, new: newLots, delta, kind};
+            // A trade after an ex-rights adjustment: old is the adjusted basis, delta the trade.
+            const ratio = group === 'modified' ? numeric(row.adjustment_ratio) : null;
+            const unadjustedOld = ratio === null ? null : numeric(row.unadjusted_old_lots);
+            if (unadjustedOld !== null) Object.assign(change, {ratio, unadjustedOld});
+            result.push(change);
         }
     }
     return result;
+}
+
+// Ex-rights adjustments (stock dividends, splits) are not trades. They stay out of
+// fund.changes, so every count and stock statistic built from it excludes them.
+// The kind differs from 'adjusted', a legacy row whose change was rounded to zero.
+function adjustmentsOf(entry) {
+    const result = [];
+    for (const row of entry?.adjusted || []) {
+        const stock = stockIdentity(row);
+        const oldLots = numeric(row.old_lots);
+        const newLots = numeric(row.new_lots);
+        const ratio = numeric(row.ratio);
+        if (stock && oldLots !== null && newLots !== null && ratio !== null) {
+            result.push({...stock, old: oldLots, new: newLots, ratio, kind: 'exRights'});
+        }
+    }
+    return result;
+}
+
+// A legacy edition read through its two snapshots still carries the published
+// ex-rights rows. Published lots there have two decimals; snapshots keep each share.
+function withoutAdjustments(snapshot, published, adjustments) {
+    const near = (a, b) => Math.abs(a - b) <= 0.005 + 1e-9;
+    const spans = (row, old, next) => near(row.old, old) && near(row.new, next);
+    return snapshot.filter(row => !adjustments.some(item => item.code === row.code && spans(row, item.old, item.new)))
+        .map(row => published.find(item => item.code === row.code && item.unadjustedOld !== undefined
+            && spans(row, item.unadjustedOld, item.new)) || row);
 }
 
 // When a legacy report was regenerated and its saved basis no longer matches, compare
@@ -93,6 +145,44 @@ export function snapshotChanges(before, after) {
         result.push({code, name, market, old: oldLots, new: newLots, delta, kind});
     }
     return result;
+}
+
+// Two shares, in thousands: the remainder the report's own rule allows per adjustment.
+const adjustmentTolerance = 0.002;
+
+// Two holdings of one fund, compared across its ex-rights adjustments. `events` are the
+// fund's adjustments dated after the earlier holdings and up to the later ones. Each
+// restates the earlier shares by its ratio: what is left is the trade, on the adjusted
+// basis. A stock that only moved by its ratio is returned apart and is not a change.
+export function adjustedSnapshotChanges(before, after, events) {
+    const factors = new Map();
+    for (const event of events) {
+        const known = factors.get(event.code) || {ratio: 1, count: 0};
+        factors.set(event.code, {ratio: known.ratio * event.ratio, count: known.count + 1});
+    }
+    const previous = new Map(before.map(row => [row.code, row]));
+    const current = new Map(after.map(row => [row.code, row]));
+    const changes = snapshotChanges(before, after).filter(change =>
+        !factors.has(change.code) || change.kind === 'added' || change.kind === 'removed');
+    const adjustments = [];
+    for (const [code, {ratio, count}] of factors) {
+        const a = previous.get(code);
+        const b = current.get(code);
+        if (!a || !b) continue;
+        const row = {code, name: b.name, market: b.market, new: b.lots, ratio};
+        const tolerance = adjustmentTolerance * count + 1e-9;
+        let delta = b.lots - a.lots * ratio;
+        if (Math.abs(delta) <= tolerance) {
+            adjustments.push({...row, old: a.lots, kind: 'exRights'});
+            continue;
+        }
+        // Funds trade whole lots: a remainder that close to one is that trade.
+        const whole = Math.round(delta);
+        delta = whole !== 0 && Math.abs(delta - whole) <= tolerance ? whole : amount(delta);
+        changes.push({...row, old: amount(b.lots - delta), unadjustedOld: a.lots, delta,
+            kind: delta > 0 ? 'increased' : 'decreased'});
+    }
+    return {changes, adjustments};
 }
 
 function weekdayBefore(date) {
@@ -156,6 +246,7 @@ function normalizeFund(code, row, detail, stale, reportDate, ctx) {
     let previousDate = null;
     let comparison = 'unknown';
     let changes = changesOf(detail);
+    let adjustments = adjustmentsOf(detail);
     if (ctx.modern && row) {
         previousObserved = dateValue(row.previous_report_data_date);
         newToReport = Boolean(ctx.previousReportDate) && row.previous_report_data_date === null;
@@ -177,7 +268,7 @@ function normalizeFund(code, row, detail, stale, reportDate, ctx) {
             if (previousObserved && previousObserved < usableDate && priorHoldings.length && holdings.length) {
                 previousDate = previousObserved;
                 comparison = classify(previousDate, usableDate, expected, ctx.index);
-                changes = snapshotChanges(priorHoldings, holdings);
+                changes = withoutAdjustments(snapshotChanges(priorHoldings, holdings), changes, adjustments);
             }
         }
     }
@@ -192,10 +283,13 @@ function normalizeFund(code, row, detail, stale, reportDate, ctx) {
         else if (newToReport || (previousObserved && previousObserved < usableDate)) status = 'late';
         else status = 'unknown';
     }
-    if (status === 'stale' || comparison === 'first') changes = [];
+    if (status === 'stale' || comparison === 'first') {
+        changes = [];
+        adjustments = [];
+    }
     return {
         code, name: row?.etf_name || detail?.etf_name || stale?.etf_name || code, date: usableDate, previousDate, status, comparison,
-        holdings, hasHoldings: holdings.length > 0, changes, tradingDaysBehind: numeric(stale?.trading_days_behind),
+        holdings, hasHoldings: holdings.length > 0, changes, adjustments, tradingDaysBehind: numeric(stale?.trading_days_behind),
     };
 }
 

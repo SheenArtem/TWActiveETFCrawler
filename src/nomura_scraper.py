@@ -26,6 +26,7 @@ from .config import (
     REQUEST_DELAY_MAX,
     MAX_RETRIES
 )
+from .fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
 
 
 # 野村投信 ETF 基金代碼對照表
@@ -230,6 +231,24 @@ class NomuraScraper:
             )
         return fallback, False
 
+    @staticmethod
+    def _parse_fund_net_assets(data_block: Optional[Dict[str, Any]]) -> Optional[float]:
+        """
+        基金規模：`Entries.Data.FundAsset.Aum`（基金淨資產，元，字串），與 NavDate 在同一個物件，
+        基準日就是持股的資料日期。用同物件的 `Units` 與 `Nav` 自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；回應沒有 FundAsset.Aum 時回 None
+        """
+        fund_asset = (data_block or {}).get('FundAsset')
+        if not isinstance(fund_asset, dict):
+            return None
+        return checked_net_assets(
+            parse_amount(fund_asset.get('Aum')),
+            parse_amount(fund_asset.get('Units')),
+            parse_amount(fund_asset.get('Nav')),
+        )
+
     def get_etf_holdings(
         self, 
         etf_code: str, 
@@ -302,6 +321,9 @@ class NomuraScraper:
                         }
                         holdings.append(holding)
             
+            attach_fund_net_assets(holdings, f"Nomura {etf_code}",
+                                   lambda: self._parse_fund_net_assets(data_block))
+
             logger.info(
                 f"Parsed {len(holdings)} holdings for {etf_code} on {actual_date} "
                 f"(source_dated={source_dated})"

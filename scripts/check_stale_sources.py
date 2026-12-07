@@ -10,6 +10,11 @@
 - 達到 STALE_TRADING_DAYS（預設 3）就算停更；etf_list 裡完全沒有持股的 ETF 也算。
 - STALE_IGNORE 列出已知抓不到、不要讓班次變紅的 ETF（逗號分隔）：照樣列出來，但不算失敗。
 
+基金規模用同一個門檻另外看一次：規模（fund_assets）隨持股一起寫入，某家的規模欄位解析壞掉時，
+持股照常更新、規模停在舊的日期，行情檔會一直沿用舊規模，班次同樣是綠的。
+- 判準：最新規模日期之後，這檔又多了幾個持股資料日；達 STALE_TRADING_DAYS 就算停更。
+- 從來沒有規模的 ETF，從整張表最早的規模日期起算。表不存在或還是空的（還沒上線）時不檢查。
+
 放在 commit／push 之後跑：班次變紅不影響當天已抓到的資料入庫。「今天」與 main.py 相同，
 取執行機器的 datetime.now()（runner 上是 UTC）。
 
@@ -63,13 +68,46 @@ def find_stale(db_path, today: date, threshold: int) -> list:
     return empty + stale
 
 
+def find_stale_fund_sizes(db_path, threshold: int) -> list:
+    """
+    回傳基金規模沒跟上持股的 ETF：[(etf_code, 最新規模日期, 之後沒有規模的持股資料日數)]。
+
+    數的是「最新規模日期之後，這檔又多了幾個持股資料日」，達 threshold 才列。持股也停更的 ETF 不會在這裡
+    （那是 find_stale 的事）。從來沒有規模的 ETF 以整張表最早的規模日期起算（含當天），最新規模日期為 None，
+    排在最前面；其餘依天數由多到少。fund_assets 表不存在或還是空的時回傳空清單。
+    """
+    con = sqlite3.connect(str(db_path))
+    try:
+        try:
+            first = con.execute("SELECT MIN(date) FROM fund_assets").fetchone()[0]
+        except sqlite3.OperationalError:
+            return []
+        if not first:
+            return []
+        rows = con.execute(
+            "SELECT e.etf_code, s.latest, "
+            "  (SELECT COUNT(DISTINCT h.date) FROM holdings h WHERE h.etf_code = e.etf_code "
+            "     AND (h.date > s.latest OR (s.latest IS NULL AND h.date >= ?))) "
+            "FROM etf_list e "
+            "LEFT JOIN (SELECT etf_code, MAX(date) AS latest FROM fund_assets GROUP BY etf_code) s "
+            "  ON s.etf_code = e.etf_code "
+            "WHERE e.etf_code LIKE '%A' ORDER BY e.etf_code",
+            (first,),
+        ).fetchall()
+    finally:
+        con.close()
+
+    stale = [(etf_code, latest, missing) for etf_code, latest, missing in rows if missing >= threshold]
+    stale.sort(key=lambda item: (item[1] is not None, -item[2], item[0]))
+    return stale
+
+
 def run(db_path, today: date, threshold: int, ignore: set) -> int:
-    """印出停更清單；有不在 ignore 裡的停更 ETF 時回傳 1，否則 0。"""
+    """印出停更清單（持股、基金規模各一份）；有不在 ignore 裡的停更 ETF 時回傳 1，否則 0。"""
     stale = find_stale(db_path, today, threshold)
     reference = last_trading_day(today).isoformat()
     if not stale:
         print(f"所有 ETF 的最新資料距離最近交易日 {reference} 都不到 {threshold} 個交易日")
-        return 0
 
     failing = [item for item in stale if item[0] not in ignore]
     for etf_code, latest, behind in stale:
@@ -78,12 +116,26 @@ def run(db_path, today: date, threshold: int, ignore: set) -> int:
             print(f"::warning::{etf_code} {detail}（列在 STALE_IGNORE，不計入失敗）")
         else:
             print(f"::error::{etf_code} {detail}")
-    if not failing:
-        return 0
-    codes = "、".join(item[0] for item in failing)
-    print(f"以 {reference} 為準，{len(failing)} 檔 ETF 已連續 {threshold} 個以上交易日沒有新資料：{codes}。"
-          f"看這個班次的 log 裡該來源的 ERROR／WARNING，來源指南在 .ai/guides/data-sources.md")
-    return 1
+    if failing:
+        codes = "、".join(item[0] for item in failing)
+        print(f"以 {reference} 為準，{len(failing)} 檔 ETF 已連續 {threshold} 個以上交易日沒有新資料：{codes}。"
+              f"看這個班次的 log 裡該來源的 ERROR／WARNING，來源指南在 .ai/guides/data-sources.md")
+
+    sizes = find_stale_fund_sizes(db_path, threshold)
+    failing_sizes = [item for item in sizes if item[0] not in ignore]
+    for etf_code, latest, missing in sizes:
+        detail = (f"從來沒有基金規模，已有 {missing} 個持股資料日" if latest is None
+                  else f"基金規模停在 {latest}，之後的 {missing} 個持股資料日都沒有規模")
+        if etf_code in ignore:
+            print(f"::warning::{etf_code} {detail}（列在 STALE_IGNORE，不計入失敗）")
+        else:
+            print(f"::error::{etf_code} {detail}")
+    if failing_sizes:
+        codes = "、".join(item[0] for item in failing_sizes)
+        print(f"{len(failing_sizes)} 檔 ETF 的基金規模已連續 {threshold} 個以上持股資料日沒有更新：{codes}。"
+              f"看這個班次的 log 裡 fund net assets／Fund assets not written 的 WARNING，"
+              f"來源指南在 .ai/guides/data-sources.md「基金規模」")
+    return 1 if failing or failing_sizes else 0
 
 
 def main() -> int:

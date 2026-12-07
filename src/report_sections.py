@@ -32,6 +32,11 @@ def _quantity(value, unit, signed=False):
     return f'{_number(value, signed)} {unit}'
 
 
+def _ratio(value):
+    # Ex-rights ratios keep up to six decimals without trailing zeros: ×1.04, ×2.982795, ×10.
+    return '×' + _number(value, digits=6) if _value(value) is not None else '—'
+
+
 def _date(value):
     try:
         return date.fromisoformat(value).isoformat()
@@ -107,6 +112,12 @@ def _fund_changes(entry):
     return changes
 
 
+def _fund_adjustments(entry):
+    # Ex-rights adjustments (stock dividends, splits) are not trades: listed last, never counted.
+    return [_Change(stock, '除權調整', _value(stock.get('old_lots')), _value(stock.get('new_lots')), None)
+            for stock in entry.get('adjusted') or []]
+
+
 def _period(fund, stale, report_date, previous_report_date):
     end = _date(fund.get('data_date')) or _date(stale.get('data_date'))
     end = end if end and report_date and end <= report_date else None
@@ -138,11 +149,19 @@ def _change_table(changes, report_link, legacy):
     for event in changes:
         code = event.stock.get('stock_code')
         unit = lot_unit(code)
-        difference = _quantity(event.delta, unit, signed=True)
-        if legacy and event.delta == 0:
-            difference += ' <small class="muted">原報表精度</small>'
+        before = _quantity(event.before, unit)
+        if event.action == '除權調整':
+            difference = f'{_ratio(event.stock.get("ratio"))} <small class="muted">不計入增減</small>'
+        else:
+            difference = _quantity(event.delta, unit, signed=True)
+            if legacy and event.delta == 0:
+                difference += ' <small class="muted">原報表精度</small>'
+            if _value(event.stock.get('adjustment_ratio')) is not None:
+                # Traded after an ex-rights adjustment: the earlier quantity is the adjusted basis.
+                before += (f' <small class="muted">除權調整前 {_quantity(event.stock.get("unadjusted_old_lots"), unit)}'
+                           f' · {_ratio(event.stock.get("adjustment_ratio"))}</small>')
         rows.append(f'<tr><th scope="row">{_symbol(report_link, "stock", code, event.stock.get("stock_name"))}</th>'
-                    f'<td>{event.action}</td><td class="num">{_quantity(event.before, unit)}</td>'
+                    f'<td>{event.action}</td><td class="num">{before}</td>'
                     f'<td class="num">{_quantity(event.after, unit)}</td>'
                     f'<td class="num {_direction(event.delta)}">{difference}</td></tr>')
     return _table('兩次揭露間的持股異動', [('股票', ''), ('異動', ''), ('前期', 'num'), ('本期', 'num'), ('差額', 'num')], rows)
@@ -159,7 +178,7 @@ def _holdings_table(holdings, report_link):
     return _table(f'完整持股 · {len(holdings)} 檔', [('成分股', ''), ('權重', 'num'), ('持有數量', 'num')], rows)
 
 
-def _fund_section(fund, stale, events, report_link, data):
+def _fund_section(fund, stale, events, adjustments, report_link, data):
     code = fund['etf_code']
     kind, period, status = _period(fund, stale, _date(data.get('date')), data.get('previous_report_date'))
     legacy = (data.get('report_schema_version') or 1) < 2
@@ -170,9 +189,11 @@ def _fund_section(fund, stale, events, report_link, data):
         info.append(f'含 {foreign} 檔海外成分股（單位千股）')
     if events is not None:
         info.append(f'{len(events)} 筆異動')
+    if adjustments:
+        info.append(f'{len(adjustments)} 筆除權調整')
     tag = f'<span class="badge warn">{status}</span>' if status else ''
-    if events:
-        changes = _change_table(events, report_link, legacy)
+    if events or adjustments:
+        changes = _change_table((events or []) + adjustments, report_link, legacy)
     elif status.startswith('今日未更新'):
         changes = '<p class="muted">持股沿用上次揭露。</p>'
     elif kind in ('daily', 'interval') and not legacy and events is not None:
@@ -269,6 +290,8 @@ def render_report_sections(data, report_link):
     details = {row['etf_code']: row for row in data.get('detailed_changes') or []}
     stale = {row['etf_code']: row for row in data.get('stale_etfs') or []}
     events = {code: _fund_changes(entry) for code, entry in details.items()}
+    adjustments = {code: _fund_adjustments(entry) for code, entry in details.items()}
+    adjusted_count = sum(len(rows) for rows in adjustments.values())
     all_events = [event for rows in events.values() for event in rows]
     by_stock = {(code, event.stock.get('stock_code')): event for code, rows in events.items() for event in rows}
     funds = dict(holdings)
@@ -302,17 +325,21 @@ def render_report_sections(data, report_link):
     categories = [name for name in ('新增', '移除', '增持', '減持', '方向未確認') if name != '方向未確認' or counts[name]]
     groups = ''.join(f'<li><span>{name}</span><strong>{_number(counts[name] if known_events else None)} 筆</strong></li>'
                      for name in categories)
+    if adjusted_count:
+        groups += f'<li><span>除權調整</span><strong>{_number(adjusted_count)} 筆</strong></li>'
     distribution = _distribution(data.get('change_distribution') or [])
     hot = _hot_stocks(data.get('hot_stocks') or [], report_link, by_stock)
     fund_html = '\n'.join(_fund_section(fund, stale.get(code, {}), events.get(code, [] if known_events else None),
-                                       report_link, data) for code, fund in funds.items())
+                                       adjustments.get(code, []), report_link, data) for code, fund in funds.items())
     if not fund_html:
         fund_html = '<p class="muted">本期未提供逐檔基金資料。</p>'
     stale_note = f'<p class="note">{len(stale)} 檔 ETF 今日沒有新資料，實際持股日見各基金明細。</p>' if stale else ''
+    adjustment_note = ('<p class="muted">除權調整：同一資料日有兩家以上投信的 ETF 以相同比例變動（配股、分割等），'
+                       '判定為股數調整，不計入增持、減持與熱門調整股票。</p>') if adjusted_count else ''
     return (f'<div class="summary-grid">{coverage}<div class="metrics">{metric_html}</div></div>'
             '<section id="activity"><div class="section-head"><h2>本期持股異動</h2><a href="#funds">查看各 ETF 持股</a></div>'
             '<p class="muted">統計依本報表收錄的異動，基金的比較起訖可能不同。</p>'
-            f'{summary_note}<ul class="report-group">{groups}</ul><div class="report-analysis">'
+            f'{adjustment_note}{summary_note}<ul class="report-group">{groups}</ul><div class="report-analysis">'
             f'<section class="panel" id="distribution"><div class="section-head"><h3>各 ETF 異動筆數</h3></div>{distribution}</section>'
             '<section class="panel"><div class="section-head"><h3>熱門調整股票</h3></div>'
             f'<p class="muted">按既有持股的調整次數排列，最多顯示十檔。</p>{hot}</section></div></section>'

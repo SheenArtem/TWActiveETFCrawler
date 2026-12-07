@@ -261,15 +261,18 @@ class ReportManager:
         logger.info(f"HTML report saved to: {html_file}")
         
         # 4. 更新報告索引（用於網頁顯示）
-        self._update_reports_index(changes_dict, date)
+        self._update_reports_index(changes_dict, date,
+                                   {etf['etf_code']: etf['data_date'] for etf in etf_holdings})
     
-    def _update_reports_index(self, changes_dict: Dict[str, List[HoldingChange]], date: str):
+    def _update_reports_index(self, changes_dict: Dict[str, List[HoldingChange]], date: str,
+                              data_dates: Optional[Dict[str, str]] = None):
         """
         更新報告索引檔案
         
         Args:
             changes_dict: ETF代碼 -> 變動列表的字典
             date: 報告日期
+            data_dates: 各 ETF 在這份報表的持股資料日，除權調整事件的日期用它；沒給的 ETF 以報告日期代替
         """
         index_file = self.docs_dir / "reports_index.json"
         
@@ -286,16 +289,27 @@ class ReportManager:
         # 檢查是否已存在該日期的報告
         existing_index = next((i for i, r in enumerate(reports) if r['date'] == date), None)
         
-        # 計算統計資訊
-        total_changes = sum(len(changes) for changes in changes_dict.values())
-        etf_codes = list(changes_dict.keys())
+        # 計算統計資訊：除權調整（配股、分割）不是買賣，不計入；只有除權調整的 ETF 不列入
+        adjusted = {code: sum(c.change_type == 'ADJUSTED' for c in changes) for code, changes in changes_dict.items()}
+        total_changes = sum(len(changes) - adjusted[code] for code, changes in changes_dict.items())
+        etf_codes = [code for code, changes in changes_dict.items() if not changes or len(changes) > adjusted[code]]
         
         new_report = {
             'date': date,
-            'etf_count': len(changes_dict),
+            'etf_count': len(etf_codes),
             'total_changes': total_changes,
             'etfs': etf_codes
         }
+        # 除權調整事件（純調整與調整後再買賣的列）：研究頁比較同一檔的兩期持股時，要把起點的股數換算到
+        # 調整後的基準，而兩期之間可能隔很多份報表，所以放在索引。date 是該檔的持股資料日；
+        # 比例不取到報表的 6 位小數，大部位換算才不會差到幾股。沒有事件的報表不加這個欄位。
+        adjustments = [
+            {'etf': code, 'date': (data_dates or {}).get(code) or date, 'stock': change.stock_code,
+             'ratio': round(change.adjustment_ratio, 12)}
+            for code, changes in changes_dict.items() for change in changes if change.adjustment_ratio
+        ]
+        if adjustments:
+            new_report['adjustments'] = adjustments
         
         if existing_index is not None:
             # 更新現有記錄

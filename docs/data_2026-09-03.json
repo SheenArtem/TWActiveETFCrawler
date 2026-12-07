@@ -1,9 +1,9 @@
 {
   "date": "2026-09-03",
-  "update_time": "2026-12-02 19:43:07",
+  "update_time": "2026-12-05 00:30:07",
   "summary": {
     "total_etfs": 16,
-    "total_changes": 265
+    "total_changes": 263
   },
   "change_distribution": [
     {
@@ -29,7 +29,7 @@
     {
       "etf_code": "00408A",
       "etf_name": "主動第一金優股息",
-      "count": 9
+      "count": 8
     },
     {
       "etf_code": "00410A",
@@ -74,7 +74,7 @@
     {
       "etf_code": "00994A",
       "etf_name": "主動第一金台股優",
-      "count": 8
+      "count": 7
     },
     {
       "etf_code": "00995A",
@@ -302,47 +302,6 @@
       ]
     },
     {
-      "stock_code": "6669",
-      "stock_name": "緯穎",
-      "market": "TW",
-      "total_adjustments": 4,
-      "net_change": 98.29,
-      "etf_details": [
-        {
-          "etf_code": "00408A",
-          "etf_name": "主動第一金優股息",
-          "adjustment": 26.77,
-          "new_lots": 40.27,
-          "weight": 6.74,
-          "lots": 40.268
-        },
-        {
-          "etf_code": "00984A",
-          "etf_name": "主動安聯台灣高息",
-          "adjustment": 22.0,
-          "new_lots": 66.74,
-          "weight": 1.68,
-          "lots": 66.741
-        },
-        {
-          "etf_code": "00993A",
-          "etf_name": "主動安聯台灣",
-          "adjustment": -6.0,
-          "new_lots": 134.19,
-          "weight": 3.35,
-          "lots": 134.191
-        },
-        {
-          "etf_code": "00994A",
-          "etf_name": "主動第一金台股優",
-          "adjustment": 55.52,
-          "new_lots": 83.52,
-          "weight": 4.54,
-          "lots": 83.518
-        }
-      ]
-    },
-    {
       "stock_code": "2303",
       "stock_name": "聯電",
       "market": "TW",
@@ -495,6 +454,39 @@
           "new_lots": 953.0,
           "weight": 1.81,
           "lots": 953.0
+        }
+      ]
+    },
+    {
+      "stock_code": "2308",
+      "stock_name": "台達電",
+      "market": "TW",
+      "total_adjustments": 3,
+      "net_change": 45.0,
+      "etf_details": [
+        {
+          "etf_code": "00406A",
+          "etf_name": "主動中信台灣收益",
+          "adjustment": 60.0,
+          "new_lots": 523.0,
+          "weight": 2.72,
+          "lots": 523.0
+        },
+        {
+          "etf_code": "00408A",
+          "etf_name": "主動第一金優股息",
+          "adjustment": -5.0,
+          "new_lots": 19.0,
+          "weight": 2.11,
+          "lots": 19.0
+        },
+        {
+          "etf_code": "00994A",
+          "etf_name": "主動第一金台股優",
+          "adjustment": -10.0,
+          "new_lots": 58.5,
+          "weight": 2.11,
+          "lots": 58.499
         }
       ]
     }
@@ -756,7 +748,7 @@
       "etf_code": "00408A",
       "etf_name": "主動第一金優股息",
       "data_date": "2026-09-02",
-      "total_changes": 9,
+      "total_changes": 8,
       "added": [
         {
           "stock_code": "9802",
@@ -780,15 +772,6 @@
         }
       ],
       "modified": [
-        {
-          "stock_code": "6669",
-          "stock_name": "緯穎",
-          "market": "TW",
-          "old_lots": 13.5,
-          "new_lots": 40.27,
-          "diff": 26.77,
-          "direction": "up"
-        },
         {
           "stock_code": "2330",
           "stock_name": "台積電",
@@ -833,6 +816,16 @@
           "new_lots": 4.0,
           "diff": 2.0,
           "direction": "up"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "6669",
+          "stock_name": "緯穎",
+          "market": "TW",
+          "old_lots": 13.5,
+          "new_lots": 40.27,
+          "ratio": 2.982795
         }
       ]
     },
@@ -2674,7 +2667,7 @@
       "etf_code": "00994A",
       "etf_name": "主動第一金台股優",
       "data_date": "2026-09-02",
-      "total_changes": 8,
+      "total_changes": 7,
       "added": [],
       "removed": [
         {
@@ -2701,15 +2694,6 @@
           "old_lots": 58.0,
           "new_lots": 64.0,
           "diff": 6.0,
-          "direction": "up"
-        },
-        {
-          "stock_code": "6669",
-          "stock_name": "緯穎",
-          "market": "TW",
-          "old_lots": 28.0,
-          "new_lots": 83.52,
-          "diff": 55.52,
           "direction": "up"
         },
         {
@@ -2747,6 +2731,16 @@
           "new_lots": 7.0,
           "diff": -9.0,
           "direction": "down"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "6669",
+          "stock_name": "緯穎",
+          "market": "TW",
+          "old_lots": 28.0,
+          "new_lots": 83.52,
+          "ratio": 2.982795
         }
       ]
     },

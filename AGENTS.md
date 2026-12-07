@@ -26,15 +26,20 @@ PCF（申購買回清單）是法規每日必揭露，檔案格式與網址規�
 | 什麼時候 | 讀這份 |
 | --- | --- |
 | 改任何 scraper、新增投信來源、或懷疑某家的資料日期不對 | `.ai/guides/data-sources.md` |
+| 改基金規模（行情檔的 `aum`）的來源、寫入把關，或懷疑某檔的規模或規模日期不對 | `.ai/guides/data-sources.md` 的「基金規模」 |
 | 改 `Database.insert_holdings()`、scraper 日期欄位、報表日期邏輯、請求日期或交易日曆、CI 早退守衛 | `.ai/guides/date-alignment.md` |
 | 新增一檔 ETF、盤點還缺哪些 ETF、改 ETF 中文名稱 | `.ai/guides/adding-an-etf.md` |
 | 處理含海外成分股的 ETF（目前只有 00988A）、改代號判定或報表單位 | `.ai/guides/adding-an-etf.md` 的「含海外成分股的 ETF」 |
+| 改除權調整（配股、分割）的判定或呈現、懷疑某筆增減其實是配股 | `.ai/guides/share-adjustments.md` |
+| 改資料庫的保存方式、本機封存或 repo 資料庫的保留範圍；要查或重生早於 repo 保留範圍的持股 | `.ai/guides/data-archive.md` |
 | 接手進行中的工作、暫停、換手 | `.ai/HANDOFF.md` |
 
 ## 環境與慣例
 
 - Windows + PowerShell。debug 時中文字串不要寫在 `python -c` 裡（CP950 會壞），寫成 `.py` 檔再執行。
 - 抓取實際跑在 GitHub Actions；查 DB 前先 `git pull`，本地資料庫常落後 origin。
+- 持股永久保留，但分兩處：完整歷史在開發機的封存檔，repo 的 `data/etf_holdings.db` 只保留最近一段。
+  每日班次不刪資料；清理只由開發機的排程做，而且先確認封存檔有一模一樣的列。
 - 成分股中文簡稱以代號為主鍵統一，對照表在 `data/stock_names.json`，
   唯一插入點是 `Database.get_holdings_by_date()`。
 - `docs/` 是 GitHub Pages 的產出目錄（`report_*.html`／`data_*.json`），不要把文件放進去；
@@ -51,5 +56,8 @@ PCF（申購買回清單）是法規每日必揭露，檔案格式與網址規�
 | `src/etf_names.py` | ETF 中文名稱唯一來源 |
 | `data/stock_names.json` | 成分股中文簡稱唯一來源 |
 | `src/stock_markets.py` | 成分股代號慣例（台股／海外）、市場判定與報表單位「張／千股」 |
+| `src/holdings_analyzer.py` | 除權調整（配股、分割）的判定規則與門檻 |
+| `src/fund_net_assets.py` | 基金規模（基金淨資產價值）的金額解析與自我檢查；寫入把關在 `Database.insert_holdings()` |
 | `src/config.py` | 開關與門檻（含 `REJECT_DUPLICATE_OF_PREVIOUS_DAY`） |
+| `scripts/archive_holdings.py` | 本機封存的同步規則、repo 資料庫的保留天數與大小上限 |
 | `src/trading_calendar.py` | 證交所休市日清單與交易日判定（下一年由 `trading-calendar.yml` 每週檢查、公布後自動開 PR） |

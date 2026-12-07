@@ -24,7 +24,7 @@
 | 投信 | 模組 | 方式 | 資料日期來源 | 防護 | 備註 |
 | --- | --- | --- | --- | --- | --- |
 | 中信 CTBC | `src/ctbc_scraper.py` | 網頁下載 Excel | ✅ Excel 內「資料日期」欄 | 跳過 | Playwright 點「下載EXCEL」；當日資料下午才更新。**持股頁必須開 `www.ctbcinvestments.com.tw`**：舊網域 `.com` 的頁面自 2026-11-04 起拿不到資料、沒有下載按鈕，見下方「中信：舊網域的頁面沒有資料」 |
-| 摩根 Morgan | `src/morgan_scraper.py` | 下載 PCF xlsx | ✅ 表頭 `NAV Date`（持股基準日） | 跳過 | 以產品頁作 `Referer`。`NAV Date` 優先，缺漏時沿用 `Valuation Date`（次一交易日適用日）的備援規則。只收 `Constituent Type` 為 `Equity` 的 D 列；選擇權與期貨也可能帶股票代號。權重優先採同日股票分頁，核對股票全集、各檔股數與整元市值。股數遇調整而不同時，市值和 PCF 算得的權重都與公告相符才保留 PCF 股數並記錄差異（2026-08-07 寶雅的兩份檔案分別列 270,000 股、27,000 股，均值 19,440,000 元、占 0.65%）。股票分頁尚未發布時，以 `Market Value Base` ÷ `Estimated NAV` × 100 先四捨五入至小數四位、再取兩位（如 1.454962% 公告為 1.46%）。淨資產或必要欄位缺漏、兩檔內容衝突時整份跳過。歷史股票與權重可在產品頁「歷史資料查詢下載」的 `/FundsMarketingHandler/excel?type=m12_pcf&cusip=<ISIN>&country=tw&role=twetf&locale=zh-TW&date=<公告日>` 核對。公告日是適用日，股票分頁標題才是持股基準日。2026-12-02 查詢時此下載僅保留最近約一個月 |
+| 摩根 Morgan | `src/morgan_scraper.py` | 下載 PCF xlsx | ✅ 表頭 `NAV Date`（持股基準日） | 跳過 | 以產品頁作 `Referer`。`NAV Date` 優先，缺漏時沿用 `Valuation Date`（次一交易日適用日）的備援規則。只收 `Constituent Type` 為 `Equity` 的 D 列；選擇權與期貨也可能帶股票代號。`Equity` 列若沒有任何代號且 `Market Value Base` 為 0，是尚未掛牌的配股權利（2026-12-04 智邦 `RTS` 33 股，官方股票分頁不列），只略過該列並記 WARNING；無代號而市值不為 0、或代號不是股票代號時仍整份跳過。權重優先採同日股票分頁，核對股票全集、各檔股數與整元市值。股數遇調整而不同時，市值和 PCF 算得的權重都與公告相符才保留 PCF 股數並記錄差異（2026-08-07 寶雅的兩份檔案分別列 270,000 股、27,000 股，均值 19,440,000 元、占 0.65%）。股票分頁尚未發布時，以 `Market Value Base` ÷ `Estimated NAV` × 100 先四捨五入至小數四位、再取兩位（如 1.454962% 公告為 1.46%）。淨資產或必要欄位缺漏、兩檔內容衝突時整份跳過。歷史股票與權重可在產品頁「歷史資料查詢下載」的 `/FundsMarketingHandler/excel?type=m12_pcf&cusip=<ISIN>&country=tw&role=twetf&locale=zh-TW&date=<公告日>` 核對。公告日是適用日，股票分頁標題才是持股基準日。2026-12-02 查詢時此下載僅保留最近約一個月 |
 | 聯博 ABFunds | `src/abfunds_scraper.py` | 下載 holdings xlsx | ✅ content-disposition 檔名 | 跳過 | **版面會變**：2026-11-11 起股票表頭的權重欄從「權重」變成「權重(%)」、「代碼」欄從 ISIN（台股取 `isin[5:9]`）變成台股代號，舊解析器要求表頭完全相等，連續 12 個交易日找不到股票表；現在表頭只比對欄名開頭、兩種代碼都收。伺服器產檔約 22 秒才回應（逾時設 60 秒）。網址加 `&date=YYYY-MM-DD` 可取歷史檔（回補用），**但歷史檔可能缺列**：2026-11-10 ~ 11-17 的歷史檔只有 35～38 檔、股票權重合計約 65%（11-10 當天實抓寫進 DB 的是 53 檔，少掉的 15 檔在 11-18 全數存在；同一份資料的 JSON `…/holdings?date=` 也一樣缺、名稱還是亂碼）。檔案自己的摘要是由這些列加總的，對不出來；回補前要拿列數與權重合計跟相鄰的完整日比 |
 | 統一 EZMoney | `src/ezmoney_scraper.py` | 下載 Excel（API 備援） | ✅ Excel 表頭（民國年）；API 備援用 `TranDate` | 跳過（兩條路徑） | **Excel 的股票表位置會變**：00981A 自 2026-07-31 起股票表前多了期貨段（5 欄），股票表頭從第 19 列移到第 22 列，所以解析器找「股票代號」表頭列、依欄名取欄。**API 的日期參數是 PCF 適用日（`PostDate`）**，回來的是前一交易日的持股（`TranDate`，與 Excel 表頭同）；`specificDate=False` 回最新一份，備援用這個。日期欄位有 `/Date(ms)/` 與 ISO 兩種格式、同一請求隨機出現。2026-07-31 ~ 09-24 的 00981A 就是 Excel 解析失敗＋API 拿請求日當資料日期，整串晚一個交易日（見 `date-alignment.md`「整串平移」），已改標回補。00988A（全球型）走同一條路徑：海外持股代號是 Bloomberg「代號 市場」，解析器兩種代號都收（見 `adding-an-etf.md`「含海外成分股的 ETF」）；它的持股比適用日早兩個交易日（適用日 09-29 那份是 09-23 的持股），所以固定落後一天。API 查假日或未發布日會回 `/Date(-62135596800000)/`（.NET 最小日期）、0 檔 |
 | 富邦 Fubon | `src/fubon_scraper.py` | 解析網頁 DOM | ✅ 頁面「資料日期」 | 跳過 | SSR 直出表格；當日資料下午才更新 |
@@ -38,6 +38,64 @@
 | 兆豐 Mega | `src/megafunds_scraper.py` | 解析網頁 DOM（WebForms postback） | ✅ 黏在金額欄位文字前：`2026/08/07 每基數實際申購總價金(元)`，以「日期＋每基數」為錨（同台新樣態） | 跳過 | 換基金要帶 `__VIEWSTATE` postback（`fund_id=23`＝00996A），**只能回送頁面實際有的 hidden**；頁面最顯眼的「查詢日期」是 PCF 適用日（下一營業日），絕不可用。`qdt` 填適用日（`YYYY/MM/DD`）可查歷史：`get_holdings_for_data_date()` 查基準日的下一個交易日，頁面標的基準日不符就不收（每日班次的 `get_etf_holdings()` 只取最新一份）。2026-09-21 起前端 Akamai 依來源 IP 擋 GitHub runner（整個網域 403，開發機正常），**改由開發機的排程每天補**，見下方「兆豐：GitHub runner 被 Akamai 依來源 IP 擋」 |
 | 凱基 KGI | `src/kgi_scraper.py` | 解析網頁 DOM（partial view） | ✅ `(2026/08/07)每受益權單位淨資產價值` 括號內即基準日 | 跳過 | 持股表由 `/Fund/RedemptionVC` 回 HTML 片段（`fundID=J024`＝00407A）；hidden `#DataDate` 是適用日，絕不可用 |
 | 永豐 SinoPac | `src/sinopac_scraper.py` | 解析網頁 DOM（SSR） | ✅ 頁面標「資料日期：YYYY/MM/DD」 | 跳過 | 官網**有** xlsx 下載卻不採用，見下方「已知例外：永豐的下載檔案拿不到最新」；`qdate`／`hDate` 是適用日，絕不可用；頁面同時輸出桌機版與手機版表格，只能取桌機版 |
+
+## 基金規模
+
+行情檔 `docs/etf_market_data.json` 的 `aum`（元）、`aum_billion`（億元）與 `aum_date` 來自各投信申購買回清單（PCF）上的
+「基金淨資產價值」。scraper 從抓持股的同一份內容讀出，放進每一列持股的 `fund_net_assets`（元）；
+`Database.insert_holdings()` 把實際寫入的 `(etf_code, date)` 群組 UPSERT 進 `fund_assets` 表（被日期錯位防護擋掉的群組不寫）；
+`main.update_etf_market_data()` 以 `Database.get_latest_fund_assets(<最近一個交易日>)` 供應行情檔，所以 `aum_date` 就是持股的資料日期。
+
+**來源原則：**
+
+- 規模與持股必須是同一份揭露、同一個基準日，不另外帶日期。
+- 抓持股的內容裡沒有這個欄位時，才對同一家投信的清單或 API 多發一個請求；條件是不需要瀏覽器、回應自己標了基準日，
+  而且基準日等於持股的資料日期，不符就不放。
+- 不用第三方網站、證交所的資料或 Yahoo 補。
+- 讀取失敗只記一行 WARNING，持股照常回傳。共用的金額解析與自我檢查在 `src/fund_net_assets.py`：
+  同一份內容有單位數與單位淨值時，`|淨資產 ÷ 單位數 − 單位淨值| > 0.006` 就不放。
+
+**2026-12-04 查證的結論：**
+
+- **Yahoo 股市的規模不能用，已移除。** 它的數字是「前一個基準日的單位淨值 ×（當日單位數 − 當日增減）」，卻標成當天：
+  26 檔裡 21 檔與證交所 `all_etf.txt` 算出的 `(c − d) × h` 完全相同。
+- **投信的申購買回清單才是原始出處，而且自己標了基準日。** 例：凱基 00407A 適用日 12/04 那張是
+  `基金淨資產價值(元) TWD$21,548,335,686 … (2026/12/03)每受益權單位淨資產價值(元) TWD$8.12`。
+- **當天晚上最新一張清單就有當天的淨資產。** scraper 抓持股的那份內容，同時帶有同一個基準日的官方規模
+  （凱基 12/04 晚間：`TWD$20,610,920,008 … (2026/12/04)`）。
+- **證交所 `all_etf.txt` 只做交叉核對，不能當正式來源。** 日期是隱含的，各投信更新時點也不同：
+  12/04 17:00 那份裡永豐 00410A 的 `h` 已是 12/04 的淨值，其餘 25 檔還是 12/03。
+  復華兩檔的單位數口徑與它不同（持股反推值對 `c × h` 是 1.0027／1.0077），比對時當例外。
+
+**寫入前的把關（資料庫層）：** 下列情形不寫並記 WARNING。
+
+- 不是有限正數，或小於 1e7、大於 1e13。
+- 和 7 個日曆天內較早的一筆相比，比值不在 1/3～3 之間（較早那筆超過 7 天就不比）。
+- 同一群組各列的值不一致。
+
+產生行情檔時，沒有規模、或規模日期早於該檔最新持股日的 ETF，也會記 WARNING。
+
+**停更警報：** 每日班次最後一步的 `scripts/check_stale_sources.py` 也看規模。某檔在最新規模日期之後又多了
+3 個持股資料日（`STALE_TRADING_DAYS`，與持股停更同一個門檻）就讓班次失敗；從來沒有規模的 ETF 從整張表最早的規模日期起算。
+`STALE_IGNORE` 裡的 ETF 兩種檢查都只印警告。
+
+| 投信 | 模組 | 欄位或文字樣式 | 備註 |
+| --- | --- | --- | --- |
+| 凱基 KGI | `src/kgi_scraper.py` | `基金淨資產價值(元) TWD$20,610,920,008` | 與持股同一個 `/Fund/RedemptionVC` 片段；原始 HTML 的中文是數字字元參照（`&#x…;`），要用解析後的文字比對 |
+| 台新 TSIT | `src/tsit_scraper.py` | `基金淨資產價值(元) TWD 2,047,041,473` | 與持股同一頁 |
+| 永豐 SinoPac | `src/sinopac_scraper.py` | `基金淨資產價值(元) NT$…` | 與持股同一頁；只讀「資料日期：」之後的文字 |
+| 富邦 Fubon | `src/fubon_scraper.py` | `基金淨資產(新台幣) …` | 與持股同一頁 |
+| 兆豐 Mega | `src/megafunds_scraper.py` | `基金淨資產價值(元) TWD$…` | 錨點要含「(元)」：頁尾免責聲明也有「基金淨資產價值」字樣。`get_holdings_for_data_date()`（開發機回補）也帶 |
+| 摩根 Morgan | `src/morgan_scraper.py` | PCF 第 2 列（`Record Type='H'`）的 `Estimated NAV` | 同一個 PCF，也就是算權重用的淨資產 |
+| 聯博 ABFunds | `src/abfunds_scraper.py` | 申購買回清單 xlsx `基金淨資產價值 (YYYY/MM/DD)` 右邊的 `新台幣 …` | **多一個請求**：持股 xlsx 沒有總額。下載 `…/xls?type=pcf-data&date=<持股日的下一個交易日>&prec=2`，括號裡的基準日要等於持股日 |
+| 群益 Capital | `src/capital_scraper.py` | buyback API 的 `data.pcf.nav` | 同一個回應；自我檢查用 `totUnit`、`pUnit`（`pUnitFormat` 只到整數，不能用）。Excel 備援不帶 |
+| 野村 Nomura | `src/nomura_scraper.py` | `Entries.Data.FundAsset.Aum` | 同一個回應，與 `NavDate` 在同一個物件 |
+| 復華 FHTrust | `src/fhtrust_scraper.py` | Excel 標籤 `基金資產淨值` 的下一列 | 同一個檔案；單位數與單位淨值也在各自標籤的下一列 |
+| 中信 CTBC | `src/ctbc_scraper.py` | Excel 表頭區 `基金淨資產(台幣)` 右邊 | 同一個下載檔；暫存檔只在 Playwright 區塊內存在，所以在那裡讀。表格備援不帶 |
+| 安聯 Allianz | `src/allianz_scraper.py` | 「資料日期 : YYYY/MM/DD」之後的 `基金淨值資產價值 TWD$…` | 頁面原文多一個「值」字，也接受 `基金淨資產價值`。同一個 DOM 頁面，不用需要 `x-xsrf-token` 的 `GetFundTradeInfo` |
+| 第一金 FSITC | `src/fsitc_scraper.py` | `Get_BuySellA` 的 A 欄 `基金淨資產價值(元)`、B 欄 `TWD …` | **多一個請求**：`Get_hd` 沒有總額，用同樣的參數呼叫同一支 WebAPI 的 `Get_BuySellA`。它的 `sdate` 是適用日；基準日取標籤 `YYYY-MM-DD 每基數…`，要等於持股的 `sdate`。這個 session 沒有掛重試，連線中斷或逾時在函式內重試 `MAX_RETRIES` 次 |
+| 國泰 Cathay | `src/cathay_scraper.py` | `GetETFAssets` 的 `result.fundNav` | **多一個請求**：股票清單 API 沒有總額。`preDate` 要等於持股日期（請求日）才採用；查未來日時它會靜默回較早的 `preDate`，此時不放 |
+| 統一 EZMoney | `src/ezmoney_scraper.py` | Excel「基金資產」區 `淨資產` 右邊的 `NTD …` | 與持股同一個檔案。API 備援：`pcf` 裡 `PCFCode='NAV'` 的 `Amount`，`TranDate` 要等於持股日 |
 
 ## 00401A 歷史權重的來源與精度
 
@@ -139,9 +197,10 @@ Azure AS8075、美國）：
 | 項目 | 內容 |
 | --- | --- |
 | 排程 | Windows 工作排程器 `TWActiveETFCrawler-MegaBackfill`，每天 19:10 與 22:10（台北時間；主班次 18:25 跑完之後。錯過會在下次能跑時補跑；要登入著才會跑） |
-| 跑什麼 | `scripts/local_megafunds_job.ps1`：等每日班次結束 → 專用 clone 同步到 `origin/main` → `scripts/backfill_megafunds.py` → 有變更就 commit、push 到 `main`（被拒就重新同步重做，最多三次） |
+| 跑什麼 | `scripts/local_megafunds_job.ps1`：等每日班次結束 → 專用 clone 同步到 `origin/main` → 封存（`scripts/archive_holdings.py prune`；失敗不擋回補，只讓結束碼變 1） → `scripts/backfill_megafunds.py` → 有變更就 commit、push 到 `main`（被拒就重新同步重做，最多三次） |
 | 補哪幾天 | DB 裡 00996A 最後一個資料日期之後，到兆豐頁面最新基準日為止的每個交易日；開發機關機幾天，下次開機會一次補齊（上限 40 個交易日） |
 | 報表 | 用 `scripts/pinned_reports.py` 重生這幾天已發布的報表：只有 00996A 換成新資料，其他 ETF 固定在發布當時的資料日期 |
+| 本機封存 | `%LOCALAPPDATA%\TWActiveETFCrawler\archive\etf_holdings_archive.db` 存持股的完整歷史；repo 資料庫超過保留範圍時由封存那一步清理。不在 `megafill` 資料夾裡，移除排程不會刪到它。規則、重生較早報表與換電腦見 `.ai/guides/data-archive.md` |
 | 專用 clone | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\repo`（淺層 clone，帶標記檔 `.megafill-clone`；job 只在有標記檔的目錄裡動作，因為它會 `git reset --hard`）。**不要在那裡開發** |
 | 紀錄 | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\logs\megafill-YYYY-MM.log`；`Get-ScheduledTaskInfo -TaskName TWActiveETFCrawler-MegaBackfill` 看上次結果 |
 | 建立／重建 | 在開發用的 repo 跑 `pwsh -File scripts/setup_local_megafunds_job.ps1`（重複執行是安全的；憑證用這台電腦既有的 git 與 gh 登入狀態） |
@@ -188,3 +247,11 @@ Incapsula 對預檢回 302，瀏覽器依規範擋下（console：`Redirect is n
 - 海外成分股（00988A）：來源代號是 Bloomberg「代號 市場」（`SNDK US`、`6981 JP`）。
   篩選持股列時不能用「4 位數字」當判準（會整批丟掉海外持股），也不能把市場後綴去掉
   （5 檔日／港股的數字部分就是真實台股代號）。用 `src/stock_markets.py` 的 `market_of()`。
+- 列篩選的現況（2026-12-04）：15 支 scraper 裡有 12 支以 `market_of()` 判定代號欄。例外三家：
+  野村與國泰的 API 回的是只含股票的清單，不篩代號（野村整份照收、國泰只跳過空代號）；富邦見本項最後。
+  `market_of()` 收 4～6 碼數字加至多一個尾碼字母，所以非 4 位數的台股代號（`00631L`、`2881A`、`910322`）不會被丟掉；
+  反過來，代號欄若出現契約月份（`202612`）這類純數字也會被當成股票。中信 Excel 的期貨、選擇權段
+  接在股票段後面，這兩段在「股票代碼」那一欄目前是 `TX` 與 `C`，會被排除；版面變動時要回頭確認。
+  台新的代號若帶 Bloomberg 的台灣後綴「 TT」會去掉，其他市場後綴照抄保留。
+  富邦仍是「代號以數字開頭」的條件：不會丟掉非 4 位數的台股代號，但字母開頭的海外代號會被跳過，
+  富邦若新增含海外持股的 ETF 要先改。

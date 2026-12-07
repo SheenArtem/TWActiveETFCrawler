@@ -1,10 +1,8 @@
 """
 工具函數模組
 """
-import sqlite3
 from datetime import datetime, timedelta
 from typing import List
-import os
 from loguru import logger
 
 from src.trading_calendar import is_trading_day
@@ -57,79 +55,6 @@ def get_trading_days(start_date: datetime, end_date: datetime) -> List[datetime]
         current_date += timedelta(days=1)
     
     return trading_days
-
-
-def cleanup_old_data(db_path: str, days_to_keep: int = 365) -> dict:
-    """
-    清理超過指定天數的資料
-    
-    Args:
-        db_path: SQLite資料庫路徑
-        days_to_keep: 保留天數，預設365天
-    
-    Returns:
-        dict: 清理結果統計
-    """
-    cutoff_date = datetime.now() - timedelta(days=days_to_keep)
-    cutoff_str = cutoff_date.strftime('%Y-%m-%d')
-    
-    # 檢查檔案是否存在
-    if not os.path.exists(db_path):
-        logger.warning(f"Database file not found: {db_path}")
-        return {
-            'records_deleted': 0,
-            'size_before_mb': 0,
-            'size_after_mb': 0,
-            'size_saved_mb': 0,
-            'cutoff_date': cutoff_str
-        }
-    
-    # 獲取檔案大小（清理前）
-    size_before = os.path.getsize(db_path) / (1024 * 1024)  # MB
-    
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
-    
-    try:
-        # 計算將被刪除的筆數
-        cursor.execute(
-            "SELECT COUNT(*) FROM holdings WHERE date < ?",
-            (cutoff_str,)
-        )
-        records_to_delete = cursor.fetchone()[0]
-        
-        # 刪除舊資料
-        cursor.execute(
-            "DELETE FROM holdings WHERE date < ?",
-            (cutoff_str,)
-        )
-        conn.commit()
-        
-        # 釋放空間
-        cursor.execute("VACUUM")
-        conn.commit()
-        
-        logger.info(f"Deleted {records_to_delete} records older than {cutoff_str}")
-        
-    except sqlite3.OperationalError as e:
-        logger.error(f"Database error during cleanup: {e}")
-        records_to_delete = 0
-    finally:
-        conn.close()
-    
-    # 獲取檔案大小（清理後）
-    size_after = os.path.getsize(db_path) / (1024 * 1024)  # MB
-    
-    result = {
-        'records_deleted': records_to_delete,
-        'size_before_mb': round(size_before, 2),
-        'size_after_mb': round(size_after, 2),
-        'size_saved_mb': round(size_before - size_after, 2),
-        'cutoff_date': cutoff_str
-    }
-    
-    logger.info(f"Cleanup complete: {result}")
-    return result
 
 
 def setup_logging(log_path: str, log_level: str = "INFO"):

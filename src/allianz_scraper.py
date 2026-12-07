@@ -15,6 +15,8 @@ from .config import (
     REQUEST_DELAY_MIN,
     REQUEST_DELAY_MAX
 )
+from .fund_net_assets import amount_after, attach_fund_net_assets, checked_net_assets
+from .stock_markets import market_of, normalize_code
 
 
 # 安聯投信 ETF 基金代碼對照表
@@ -89,6 +91,26 @@ class AllianzScraper:
             logger.info(f"Allianz data date from page: {actual} (requested {fallback})")
         return actual, True
 
+    @staticmethod
+    def _parse_fund_net_assets(page_text: str) -> Optional[float]:
+        """
+        基金規模：持股比重頁「資料日期 : YYYY/MM/DD 基金資產」區塊的「基金淨值資產價值 TWD$ …」
+        （頁面原文就多一個「值」字；也接受「基金淨資產價值」），與持股用的是同一個資料日期。
+        用同區塊的基金在外流通單位數與基金每單位淨值自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；頁面沒有資料日期或這個欄位時回 None
+        """
+        m = re.search(r'資料日期\s*[:：]\s*20\d{2}[/\-年]\d{1,2}[/\-月]\d{1,2}', page_text)
+        if not m:
+            return None
+        block = page_text[m.end():]
+        return checked_net_assets(
+            amount_after(block, r'基金淨值?資產價值'),
+            amount_after(block, r'基金在外流通單位數'),
+            amount_after(block, r'基金每單位淨值'),
+        )
+
     def get_holdings_with_playwright(
         self,
         fund_id: str,
@@ -156,6 +178,8 @@ class AllianzScraper:
                 # 提取表格數據
                 logger.debug("Extracting table data...")
                 holdings = self._extract_holdings_from_page(page, actual_date, source_dated)
+                attach_fund_net_assets(holdings, f"Allianz fund {fund_id}",
+                                       lambda: self._parse_fund_net_assets(page_text))
 
                 browser.close()
         
@@ -219,13 +243,13 @@ class AllianzScraper:
                         
                         # 提取數據：序號、股票代號、股票名稱、股數、權重(%)
                         # 索引可能需要調整，根據實際表格結構
-                        stock_code = cells[1].inner_text().strip()
+                        stock_code = normalize_code(cells[1].inner_text())
                         stock_name = cells[2].inner_text().strip()
                         shares_text = cells[3].inner_text().strip()
                         weight_text = cells[4].inner_text().strip()
                         
-                        # 驗證股票代號（應該是4位數字）
-                        if not (stock_code.isdigit() and len(stock_code) == 4):
+                        # 只收股票代號（判定在 src/stock_markets.py，不以「4 位數字」為準）
+                        if market_of(stock_code) is None:
                             logger.debug(f"Skipping invalid stock code: {stock_code}")
                             continue
                         

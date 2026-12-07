@@ -1,9 +1,9 @@
 {
   "date": "2026-07-23",
-  "update_time": "2026-12-02 19:42:52",
+  "update_time": "2026-12-05 00:29:52",
   "summary": {
-    "total_etfs": 14,
-    "total_changes": 79
+    "total_etfs": 12,
+    "total_changes": 77
   },
   "change_distribution": [
     {
@@ -15,11 +15,6 @@
       "etf_code": "00403A",
       "etf_name": "主動統一升級50",
       "count": 10
-    },
-    {
-      "etf_code": "00404A",
-      "etf_name": "主動聯博動能50",
-      "count": 1
     },
     {
       "etf_code": "00405A",
@@ -70,11 +65,6 @@
       "etf_code": "00995A",
       "etf_name": "主動中信台灣卓越",
       "count": 3
-    },
-    {
-      "etf_code": "00999A",
-      "etf_name": "主動野村臺灣高息",
-      "count": 1
     }
   ],
   "hot_stocks": [
@@ -309,39 +299,6 @@
       ]
     },
     {
-      "stock_code": "2890",
-      "stock_name": "永豐金",
-      "market": "TW",
-      "total_adjustments": 3,
-      "net_change": 255.5,
-      "etf_details": [
-        {
-          "etf_code": "00404A",
-          "etf_name": "主動聯博動能50",
-          "adjustment": 36.5,
-          "new_lots": 1861.5,
-          "weight": 2.026213,
-          "lots": 1861.5
-        },
-        {
-          "etf_code": "00993A",
-          "etf_name": "主動安聯台灣",
-          "adjustment": 140.22,
-          "new_lots": 3651.22,
-          "weight": 1.39,
-          "lots": 3651.22
-        },
-        {
-          "etf_code": "00999A",
-          "etf_name": "主動野村臺灣高息",
-          "adjustment": 78.78,
-          "new_lots": 4017.78,
-          "weight": 1.21,
-          "lots": 4017.78
-        }
-      ]
-    },
-    {
       "stock_code": "1303",
       "stock_name": "南亞",
       "market": "TW",
@@ -429,6 +386,31 @@
           "new_lots": 7600.0,
           "weight": 4.04,
           "lots": 7600.0
+        }
+      ]
+    },
+    {
+      "stock_code": "6442",
+      "stock_name": "光聖",
+      "market": "TW",
+      "total_adjustments": 2,
+      "net_change": 44.0,
+      "etf_details": [
+        {
+          "etf_code": "00400A",
+          "etf_name": "主動國泰動能高息",
+          "adjustment": 35.0,
+          "new_lots": 112.0,
+          "weight": 0.58,
+          "lots": 112.0
+        },
+        {
+          "etf_code": "00985A",
+          "etf_name": "主動野村台灣50",
+          "adjustment": 9.0,
+          "new_lots": 242.0,
+          "weight": 3.36,
+          "lots": 242.0
         }
       ]
     }
@@ -566,18 +548,18 @@
       "etf_code": "00404A",
       "etf_name": "主動聯博動能50",
       "data_date": "2026-07-23",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "2890",
           "stock_name": "永豐金",
           "market": "TW",
           "old_lots": 1825.0,
           "new_lots": 1861.5,
-          "diff": 36.5,
-          "direction": "up"
+          "ratio": 1.02
         }
       ]
     },
@@ -1028,10 +1010,12 @@
           "stock_code": "2890",
           "stock_name": "永豐金",
           "market": "TW",
-          "old_lots": 3511.0,
+          "old_lots": 3581.22,
           "new_lots": 3651.22,
-          "diff": 140.22,
-          "direction": "up"
+          "diff": 70.0,
+          "direction": "up",
+          "adjustment_ratio": 1.02,
+          "unadjusted_old_lots": 3511.0
         },
         {
           "stock_code": "3443",
@@ -1264,18 +1248,18 @@
       "etf_code": "00999A",
       "etf_name": "主動野村臺灣高息",
       "data_date": "2026-07-23",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "2890",
           "stock_name": "永豐金",
           "market": "TW",
           "old_lots": 3939.0,
           "new_lots": 4017.78,
-          "diff": 78.78,
-          "direction": "up"
+          "ratio": 1.02
         }
       ]
     }

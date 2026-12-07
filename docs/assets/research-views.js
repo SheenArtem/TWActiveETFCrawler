@@ -1,8 +1,11 @@
-import { snapshotChanges } from './market-data.js';
+import { adjustedSnapshotChanges, getAdjustments } from './market-data.js';
 
 const changeLabels = new Map([
     ['added', '新增'], ['removed', '移除'], ['increased', '增持'], ['decreased', '減持'],
+    ['exRights', '除權調整'],
 ]);
+// Ex-rights ratios keep up to six decimals (×2.982795); ctx.format stops at three.
+const ratios = new Intl.NumberFormat('en-US', { maximumFractionDigits: 6, useGrouping: false });
 const statusLabels = new Map([
     ['daily', '單日可比'], ['interval', '跨期比較'], ['late', '補揭露'],
     ['stale', '沿用持股'], ['first', '缺比較基準'], ['unknown', '比較期間未確認'],
@@ -51,6 +54,24 @@ function quantity(ctx, number, item, signed = false) {
 
 function weight(ctx, value) {
     return Number.isFinite(value) ? `${ctx.escape(ctx.format(value))}%` : '—';
+}
+
+function ratioText(ctx, ratio) {
+    return Number.isFinite(ratio) ? ctx.escape(`×${ratios.format(ratio)}`) : '—';
+}
+
+// A trade after an ex-rights adjustment is measured from the adjusted basis.
+function rebasedNote(ctx, change) {
+    if (!Number.isFinite(change.unadjustedOld)) return '';
+    return `<small class="research-sub">調整後基準 · 調整前 ${ctx.escape(ctx.format(change.unadjustedOld))} ` +
+        `${ctx.escape(ctx.unit(change.market || change.code))} · ${ratioText(ctx, change.ratio)}</small>`;
+}
+
+// Comparing two dates: the starting holding is shown as disclosed, so the note carries its adjusted basis.
+function adjustedBasisNote(ctx, change) {
+    if (!Number.isFinite(change.unadjustedOld)) return '';
+    return `<small class="research-sub">調整後基準 ${ctx.escape(ctx.format(change.old))} ` +
+        `${ctx.escape(ctx.unit(change.market || change.code))} · ${ratioText(ctx, change.ratio)}</small>`;
 }
 
 function table(ctx, label, headers, rows, className = '') {
@@ -155,7 +176,8 @@ async function historyFor(ctx, type, code) {
                 }
             }
             if (fund.status === 'stale' || fund.status === 'first') continue;
-            for (const change of fund.changes) {
+            // Ex-rights adjustments are listed after the trades; they never enter the stock statistics.
+            for (const change of [...fund.changes, ...(fund.adjustments || [])]) {
                 if (type === 'stock' && change.code !== code) continue;
                 // Undated old records can be inspected in the selected report
                 // without being presented as multiple dated historical events.
@@ -190,10 +212,13 @@ function eventsTable(ctx, events, type) {
         const window = dateSpan(ctx, fund.previousDate, fund.date);
         const note = fund.status === 'daily' ? '' : `<small class="research-sub">${disclosureStatus(fund)} · 收錄 ${dateText(ctx, reportDate)}</small>`;
         const atEvent = { date: reportDate, range: 1 };
+        const delta = change.kind === 'exRights'
+            ? `<span class="research-number">${ratioText(ctx, change.ratio)}</span><small class="research-sub">不計入增減</small>`
+            : change.rounded ? '低於報表精度' : quantity(ctx, change.delta, change, true);
         return [
             isFund ? entity(ctx, 'stock', change, atEvent) : entity(ctx, 'etf', fund, atEvent),
-            changeLabel(change.kind), change.rounded ? '低於報表精度' : quantity(ctx, change.delta, change, true),
-            quantity(ctx, change.old, change), quantity(ctx, change.new, change),
+            changeLabel(change.kind), delta,
+            quantity(ctx, change.old, change) + rebasedNote(ctx, change), quantity(ctx, change.new, change),
             `${window}${note}`,
         ];
     });
@@ -241,6 +266,7 @@ async function etfView(ctx) {
     for (const { change } of history.events) counts.set(change.kind, (counts.get(change.kind) || 0) + 1);
     const kinds = ['added', 'removed', 'increased', 'decreased'];
     if (counts.has('adjusted')) kinds.push('adjusted');
+    if (counts.has('exRights')) kinds.push('exRights');
     const countsText = history.events.length
         ? `<p class="research-note">${kinds.map(kind => `${changeLabel(kind)} ${counts.get(kind) || 0} 筆`).join('　')}</p>` : '';
     const message = rangeCount(ctx) === 1 ? fundEmptyChanges(fund) : '已讀取的這段期間沒有可列出的持股異動紀錄。';
@@ -386,12 +412,30 @@ async function compareDates(ctx, fund, from) {
     if (previous.date > fund.date) return heading + empty('起始持股日晚於結束持股日，請重新選擇報表。');
     const before = new Map(previous.holdings.map(stock => [stock.code, stock]));
     const after = new Map(fund.holdings.map(stock => [stock.code, stock]));
-    const changes = snapshotChanges(previous.holdings, fund.holdings);
-    const rows = changes.sort(byCode).map(change => [
-        entity(ctx, 'stock', change), changeLabel(change.kind), quantity(ctx, change.delta, change, true),
-        holdingCell(ctx, before.get(change.code)), holdingCell(ctx, after.get(change.code)),
-    ]);
-    const summary = `<p class="research-note muted">起點 ${before.size} 檔、終點 ${after.size} 檔，共 ${rows.length} 檔成分或股數改變。權重依各端點揭露。</p>`;
+    // Ex-rights adjustments between the two holdings dates restate the starting shares.
+    let events;
+    try {
+        events = (await getAdjustments()).filter(event =>
+            event.etf === fund.code && event.date > previous.date && event.date <= fund.date);
+    } catch {
+        return heading + empty('無法讀取報表索引，不能確認這段期間的除權調整。 <button type="button" class="button" data-retry>重新載入</button>');
+    }
+    const { changes, adjustments } = adjustedSnapshotChanges(previous.holdings, fund.holdings, events);
+    const cells = change => [holdingCell(ctx, before.get(change.code)), holdingCell(ctx, after.get(change.code))];
+    const rows = [
+        ...changes.sort(byCode).map(change => [
+            entity(ctx, 'stock', change), changeLabel(change.kind),
+            quantity(ctx, change.delta, change, true) + adjustedBasisNote(ctx, change), ...cells(change),
+        ]),
+        // Listed after the trades, as on the fund page; never counted as a change.
+        ...adjustments.sort(byCode).map(change => [
+            entity(ctx, 'stock', change), changeLabel(change.kind),
+            `<span class="research-number">${ratioText(ctx, change.ratio)}</span><small class="research-sub">不計入增減</small>`,
+            ...cells(change),
+        ]),
+    ];
+    const adjusted = adjustments.length ? `另有 ${adjustments.length} 檔只隨除權調整（配股、分割）變動，不計入。` : '';
+    const summary = `<p class="research-note muted">起點 ${before.size} 檔、終點 ${after.size} 檔，共 ${changes.length} 檔成分或股數改變。${adjusted}權重依各端點揭露。</p>`;
     return heading + summary + (rows.length
         ? table(ctx, '同一檔 ETF 兩期持股', ['股票', '異動', '期間增減', '起點持股', '終點持股'], rows)
         : empty('兩個持股日的成分與股數均相同。'));

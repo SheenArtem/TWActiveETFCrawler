@@ -10,7 +10,6 @@ from src.config import (
     DB_FULL_PATH, 
     LOG_PATH, 
     LOG_LEVEL, 
-    DATA_RETENTION_DAYS, 
     BASE_DIR,
     ENABLE_CHANGE_TRACKING,
     SAVE_CHANGE_REPORTS,
@@ -34,7 +33,7 @@ from src.abfunds_scraper import ABFundsScraper
 from src.megafunds_scraper import MegaFundsScraper
 from src.kgi_scraper import KGIScraper
 from src.sinopac_scraper import SinoPacScraper
-from src.utils import setup_logging, cleanup_old_data, get_trading_days
+from src.utils import setup_logging, get_trading_days
 from src.trading_calendar import last_trading_day
 from src.report_manager import ReportManager
 from src.etf_market_data import ETFMarketDataFetcher
@@ -113,11 +112,6 @@ def daily_update_ezmoney(generate_report=True):
         else:
             logger.info("No significant changes detected (this may be the first time fetching data).")
 
-    
-    # 清理舊資料
-    logger.info("Cleaning up old data...")
-    cleanup_result = cleanup_old_data(str(DB_FULL_PATH), DATA_RETENTION_DAYS)
-    logger.info(f"Cleanup result: {cleanup_result}")
     
     # 顯示統計
     stats = db.get_statistics()
@@ -806,11 +800,6 @@ def daily_update_allianz(generate_report=True):
         else:
             logger.info("No significant changes detected.")
     
-    # 清理舊資料
-    logger.info("Cleaning up old data...")
-    cleanup_result = cleanup_old_data(str(DB_FULL_PATH), DATA_RETENTION_DAYS)
-    logger.info(f"Cleanup result: {cleanup_result}")
-    
     # 顯示統計
     stats = db.get_statistics()
     logger.info(f"Database statistics:")
@@ -1009,7 +998,21 @@ def update_etf_market_data(db=None):
             logger.warning("No active ETFs found in database")
             return
 
-        output_file = fetcher.save_market_data(etf_codes, etf_info_dict)
+        # 基金規模取自資料庫（各投信申購買回清單的基金淨資產價值），上限與報表同樣是最近一個交易日
+        on_or_before = last_trading_day(datetime.now()).strftime('%Y-%m-%d')
+        fund_assets = db.get_latest_fund_assets(on_or_before)
+        # 某家的規模欄位解析壞掉時，這裡會連續出現同一檔的警告
+        for code in etf_codes:
+            holdings_date = db.get_latest_date_on_or_before(code, on_or_before)
+            size_date = (fund_assets.get(code) or {}).get('date')
+            if size_date is None:
+                logger.warning(f"{code}: no fund size on or before {on_or_before} "
+                               f"(latest holdings date {holdings_date})")
+            elif holdings_date and size_date < holdings_date:
+                logger.warning(f"{code}: fund size date {size_date} is earlier than "
+                               f"latest holdings date {holdings_date}")
+
+        output_file = fetcher.save_market_data(etf_codes, etf_info_dict, fund_assets)
         logger.info(f"ETF market data updated: {output_file}")
 
     except Exception as e:
@@ -1060,8 +1063,11 @@ def generate_consolidated_reports():
     report_mgr = ReportManager(db, REPORTS_DIR)
     all_changes_dict = report_mgr.analyzer.detect_changes_batch(etf_codes, date_str)
     
-    total_changes = sum(len(changes) for changes in all_changes_dict.values())
-    logger.info(f"Found {len(all_changes_dict)} ETFs with {total_changes} total changes")
+    # 除權調整（配股、分割）不是買賣，報表不計入變動筆數；log 分開寫，數字才對得上報表
+    adjusted = sum(c.change_type == 'ADJUSTED' for changes in all_changes_dict.values() for c in changes)
+    total_changes = sum(len(changes) for changes in all_changes_dict.values()) - adjusted
+    logger.info(f"Found {len(all_changes_dict)} ETFs with {total_changes} total changes"
+                + (f" and {adjusted} ex-rights adjustments (not counted)" if adjusted else ""))
     # 新持股即使與上期相同，仍要能在當期頁面查閱來源日與完整持股。
     report_mgr.generate_all_reports(all_changes_dict, date_str, append_txt=False, complete_changes=True)
 

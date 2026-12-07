@@ -1,4 +1,10 @@
-"""Index the two source dates for published reports that predate schema version 2."""
+"""Index the two source dates for published reports that predate schema version 2.
+
+Those reports go back to the first holdings, so the database must hold the full history.
+Once the repository database has been pruned (scripts/archive_holdings.py), pass the local
+archive: python scripts/build_report_baselines.py --db <archive>
+"""
+import argparse
 from contextlib import closing
 from datetime import date, timedelta
 import json
@@ -17,6 +23,13 @@ def build_baselines(reports_dir, database):
     previous = {}
     last = {}
     with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+        try:
+            pruned = connection.execute("SELECT value FROM archive_state WHERE key = 'pruned_before'").fetchone()
+        except sqlite3.OperationalError:
+            pruned = None  # never pruned: the table is created by the first pruning
+        if pruned:
+            # Funds whose source date has been pruned would silently drop out of the older reports' entries.
+            raise ValueError(f"{database} only keeps holdings from {pruned[0]}; pass the local archive with --db")
         for code, source_date in connection.execute(
             "SELECT DISTINCT etf_code, date FROM holdings ORDER BY etf_code, date"
         ):
@@ -45,8 +58,14 @@ def build_baselines(reports_dir, database):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--db", type=Path, default=ROOT / "data" / "etf_holdings.db",
+                        help="holdings database with the full history (default: data/etf_holdings.db)")
     docs = ROOT / "docs"
-    payload = build_baselines(docs, ROOT / "data" / "etf_holdings.db")
+    try:
+        payload = build_baselines(docs, parser.parse_args().db)
+    except ValueError as error:
+        sys.exit(str(error))
     destination = docs / "assets" / "report-baselines.json"
     destination.parent.mkdir(parents=True, exist_ok=True)
     # One line per date keeps the archive compact and corrections reviewable.

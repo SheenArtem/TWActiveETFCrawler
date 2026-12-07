@@ -1,9 +1,9 @@
 {
   "date": "2026-07-21",
-  "update_time": "2026-12-02 19:42:51",
+  "update_time": "2026-12-05 00:29:51",
   "summary": {
-    "total_etfs": 13,
-    "total_changes": 149
+    "total_etfs": 12,
+    "total_changes": 147
   },
   "change_distribution": [
     {
@@ -15,11 +15,6 @@
       "etf_code": "00403A",
       "etf_name": "主動統一升級50",
       "count": 16
-    },
-    {
-      "etf_code": "00404A",
-      "etf_name": "主動聯博動能50",
-      "count": 1
     },
     {
       "etf_code": "00981A",
@@ -69,7 +64,7 @@
     {
       "etf_code": "00999A",
       "etf_name": "主動野村臺灣高息",
-      "count": 17
+      "count": 16
     }
   ],
   "hot_stocks": [
@@ -731,18 +726,18 @@
       "etf_code": "00404A",
       "etf_name": "主動聯博動能50",
       "data_date": "2026-07-21",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "2887",
           "stock_name": "台新新光金",
           "market": "TW",
           "old_lots": 3215.0,
           "new_lots": 3247.15,
-          "diff": 32.15,
-          "direction": "up"
+          "ratio": 1.01
         }
       ]
     },
@@ -1701,7 +1696,7 @@
       "etf_code": "00999A",
       "etf_name": "主動野村臺灣高息",
       "data_date": "2026-07-21",
-      "total_changes": 17,
+      "total_changes": 16,
       "added": [],
       "removed": [
         {
@@ -1731,15 +1726,6 @@
           "old_lots": 577.0,
           "new_lots": 712.0,
           "diff": 135.0,
-          "direction": "up"
-        },
-        {
-          "stock_code": "2887",
-          "stock_name": "台新新光金",
-          "market": "TW",
-          "old_lots": 5836.0,
-          "new_lots": 5894.36,
-          "diff": 58.36,
           "direction": "up"
         },
         {
@@ -1849,6 +1835,16 @@
           "new_lots": 124.0,
           "diff": -124.0,
           "direction": "down"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "2887",
+          "stock_name": "台新新光金",
+          "market": "TW",
+          "old_lots": 5836.0,
+          "new_lots": 5894.36,
+          "ratio": 1.01
         }
       ]
     }

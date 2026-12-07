@@ -223,3 +223,93 @@ test('an unreadable edition is disclosed and can be retried without reloading th
     assert.equal(requests.filter(file => file === filename).length, 2);
     assert.equal(requests.filter(file => file === 'data_' + date + '.json').length, 1);
 });
+
+test('ex-rights adjustments stay out of stock statistics, and a trade after one keeps its adjusted basis', async t => {
+    const date = '2026-09-02', previous = '2026-09-01';
+    const wiwynn = {stock_code: '6669', stock_name: '緯穎'};
+    const modern = report(date, previous, [
+        snapshot('00981A', date, previous, previous, 'daily', [{...wiwynn, lots: 4314.56, weight: 6}]),
+        snapshot('00982A', date, previous, previous, 'daily', [{...wiwynn, lots: 1391.225, weight: 3}]),
+        snapshot('00994A', previous, '2026-08-31', previous, 'daily', [{...wiwynn, lots: 55.52, weight: 1}]),
+    ], [
+        {...changes('00981A', date, 20), adjusted: [{...wiwynn, old_lots: 1446.5, new_lots: 4314.56, ratio: 2.982795}]},
+        {...changes('00982A', date), modified: [{...wiwynn, old_lots: 1521.225, new_lots: 1391.225, diff: -130,
+            direction: 'down', adjustment_ratio: 2.982795, unadjusted_old_lots: 510}]},
+        {...changes('00994A', previous), adjusted: [{...wiwynn, old_lots: 18.613, new_lots: 55.52, ratio: 2.982795}]},
+    ], [{etf_code: '00994A', data_date: previous, trading_days_behind: 1}]);
+    // A legacy edition without a saved baseline is read through its two snapshots.
+    const legacyDate = '2026-08-18', legacyPrevious = '2026-08-17';
+    const yuanta = lots => [{stock_code: '2885', stock_name: '元大金', lots, weight: 3}];
+    const older = {date: legacyPrevious, etf_holdings: [
+        {etf_code: '00400A', data_date: legacyPrevious, holdings: yuanta(6026)},
+        {etf_code: '00993A', data_date: legacyPrevious, holdings: yuanta(2634)}]};
+    const legacy = {date: legacyDate, previous_trading_date: legacyPrevious, update_time: legacyDate + ' 20:00:00',
+        etf_holdings: [{etf_code: '00400A', data_date: legacyDate, holdings: yuanta(6267.04)},
+            {etf_code: '00993A', data_date: legacyDate, holdings: yuanta(1965.36)}],
+        detailed_changes: [
+            {...changes('00400A', legacyDate), adjusted: [{stock_code: '2885', old_lots: 6026, new_lots: 6267.04, ratio: 1.04}]},
+            {...changes('00993A', legacyDate), modified: [{stock_code: '2885', old_lots: 2739.36, new_lots: 1965.36,
+                diff: -774, direction: 'down', adjustment_ratio: 1.04, unadjusted_old_lots: 2634}]}]};
+    const {api} = await model(t, publications([modern, legacy, older]));
+
+    const day = await api.getDay(date);
+    const funds = Object.fromEntries(day.funds.map(fund => [fund.code, fund]));
+    assert.deepEqual(funds['00981A'].changes.map(row => [row.code, row.kind, row.delta]), [['2330', 'increased', 20]]);
+    assert.deepEqual(funds['00981A'].adjustments,
+        [{code: '6669', name: '緯穎', market: 'TW', old: 1446.5, new: 4314.56, ratio: 2.982795, kind: 'exRights'}]);
+    assert.deepEqual(funds['00982A'].changes.map(row => [row.kind, row.old, row.new, row.delta, row.ratio, row.unadjustedOld]),
+        [['decreased', 1521.225, 1391.225, -130, 2.982795, 510]]);
+    assert.deepEqual([funds['00982A'].adjustments, funds['00994A'].status, funds['00994A'].adjustments], [[], 'stale', []]);
+    assert.deepEqual(day.stocks.map(stock => [stock.code, stock.net, stock.flows.map(flow => flow.fundCode)]),
+        [['2330', 20, ['00981A']], ['6669', -130, ['00982A']]]);
+
+    const old = await api.getDay(legacyDate);
+    const legacyFunds = Object.fromEntries(old.funds.map(fund => [fund.code, fund]));
+    assert.deepEqual([legacyFunds['00400A'].changes, legacyFunds['00400A'].adjustments.map(row => [row.code, row.ratio])],
+        [[], [['2885', 1.04]]]);
+    assert.deepEqual(legacyFunds['00993A'].changes.map(row => [row.old, row.delta, row.unadjustedOld]), [[2739.36, -774, 2634]]);
+    assert.deepEqual(old.stocks.map(stock => [stock.code, stock.net]), [['2885', -774]]);
+});
+
+test('two holdings dates are compared on the basis left by the ex-rights adjustments in between', async t => {
+    const {api} = await model(t, new Map([['reports_index.json', [
+        {date: '2026-09-03', adjustments: [{etf: '00408A', date: '2026-09-02', stock: '6669', ratio: 2.982794759825}]},
+        {date: '2026-09-02', adjustments: [
+            {etf: '00981A', date: '2026-09-02', stock: '6669', ratio: 2.982794759825},
+            {etf: '00981A', date: '2026-09-02', stock: '6669', ratio: 2.982794759825},
+            {etf: '00981A', date: '09-02', stock: '2330', ratio: 3}, {etf: '00981A', date: '2026-09-02', stock: '2317', ratio: 0},
+            {etf: '00988A', date: '2026-09-02', stock: '6857 jp', ratio: 5}]},
+        {date: '2026-09-01'},
+    ]]]));
+    // A repeated row is one event; a row without a date or a positive ratio is not an event.
+    assert.deepEqual(await api.getAdjustments(), [
+        {etf: '00408A', date: '2026-09-02', code: '6669', ratio: 2.982794759825},
+        {etf: '00981A', date: '2026-09-02', code: '6669', ratio: 2.982794759825},
+        {etf: '00988A', date: '2026-09-02', code: '6857 JP', ratio: 5},
+    ]);
+
+    const held = (code, lots) => ({code, name: code, market: 'TW', lots, weight: 1});
+    const before = [held('1101', 1000), held('1102', 2000), held('1103', 300.5), held('1104', 50), held('1105', 10),
+        held('1107', 7), held('1108', 100)];
+    const after = [held('1101', 1050), held('1102', 1970), held('1103', 631.051), held('1104', 60), held('1106', 5),
+        held('1107', 7), held('1108', 100)];
+    const dividend = code => ({code, ratio: 1.05});
+    const {changes, adjustments} = api.adjustedSnapshotChanges(before, after, [
+        dividend('1101'), dividend('1102'), dividend('1103'), {code: '1103', ratio: 2}, dividend('1105'), dividend('1106'),
+        dividend('1108')]);
+    const byCode = rows => Object.fromEntries(rows.map(row => [row.code, row]));
+    // Only moved by its ratio, also across two adjustments and their one-share rounding: not a change.
+    assert.deepEqual(adjustments.map(row => [row.code, row.old, row.new, row.ratio, row.kind]),
+        [['1101', 1000, 1050, 1.05, 'exRights'], ['1103', 300.5, 631.051, 2.1, 'exRights']]);
+    const moved = byCode(changes);
+    assert.deepEqual(Object.keys(moved).sort(), ['1102', '1104', '1105', '1106', '1108']);
+    // Sold 130 lots after the dividend; unchanged shares after a dividend are a sale too.
+    assert.deepEqual([moved['1102'], moved['1108']].map(row => [row.kind, row.old, row.new, row.delta, row.unadjustedOld, row.ratio]),
+        [['decreased', 2100, 1970, -130, 2000, 1.05], ['decreased', 105, 100, -5, 100, 1.05]]);
+    // No adjustment, or the stock is on one side only: the plain difference.
+    assert.deepEqual([moved['1104'], moved['1105'], moved['1106']].map(row => [row.kind, row.old, row.new, row.delta, row.unadjustedOld]),
+        [['increased', 50, 60, 10, undefined], ['removed', 10, 0, -10, undefined], ['added', 0, 5, 5, undefined]]);
+    // Without events the result is the plain comparison.
+    assert.deepEqual(api.adjustedSnapshotChanges(before, after, []),
+        {changes: api.snapshotChanges(before, after), adjustments: []});
+});

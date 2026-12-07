@@ -1,9 +1,9 @@
 {
   "date": "2026-08-10",
-  "update_time": "2026-12-02 19:42:57",
+  "update_time": "2026-12-05 00:29:57",
   "summary": {
-    "total_etfs": 17,
-    "total_changes": 129
+    "total_etfs": 16,
+    "total_changes": 126
   },
   "change_distribution": [
     {
@@ -37,11 +37,6 @@
       "count": 27
     },
     {
-      "etf_code": "00980A",
-      "etf_name": "主動野村臺灣優選",
-      "count": 1
-    },
-    {
       "etf_code": "00981A",
       "etf_name": "主動統一台股增長",
       "count": 7
@@ -54,7 +49,7 @@
     {
       "etf_code": "00984A",
       "etf_name": "主動安聯台灣高息",
-      "count": 21
+      "count": 20
     },
     {
       "etf_code": "00985A",
@@ -89,7 +84,7 @@
     {
       "etf_code": "00999A",
       "etf_name": "主動野村臺灣高息",
-      "count": 10
+      "count": 9
     }
   ],
   "hot_stocks": [
@@ -398,39 +393,6 @@
       ]
     },
     {
-      "stock_code": "5904",
-      "stock_name": "寶雅",
-      "market": "TW",
-      "total_adjustments": 3,
-      "net_change": 4765.05,
-      "etf_details": [
-        {
-          "etf_code": "00980A",
-          "etf_name": "主動野村臺灣優選",
-          "adjustment": 2812.05,
-          "new_lots": 3124.5,
-          "weight": 1.26,
-          "lots": 3124.5
-        },
-        {
-          "etf_code": "00984A",
-          "etf_name": "主動安聯台灣高息",
-          "adjustment": 360.0,
-          "new_lots": 400.0,
-          "weight": 0.32,
-          "lots": 400.0
-        },
-        {
-          "etf_code": "00999A",
-          "etf_name": "主動野村臺灣高息",
-          "adjustment": 1593.0,
-          "new_lots": 1770.0,
-          "weight": 1.09,
-          "lots": 1770.0
-        }
-      ]
-    },
-    {
       "stock_code": "2383",
       "stock_name": "台光電",
       "market": "TW",
@@ -452,6 +414,31 @@
           "new_lots": 11.0,
           "weight": 3.64,
           "lots": 11.0
+        }
+      ]
+    },
+    {
+      "stock_code": "4958",
+      "stock_name": "臻鼎-KY",
+      "market": "TW",
+      "total_adjustments": 2,
+      "net_change": -1511.0,
+      "etf_details": [
+        {
+          "etf_code": "00403A",
+          "etf_name": "主動統一升級50",
+          "adjustment": -1500.0,
+          "new_lots": 3700.0,
+          "weight": 0.98,
+          "lots": 3700.0
+        },
+        {
+          "etf_code": "00410A",
+          "etf_name": "主動永豐科技趨勢",
+          "adjustment": -11.0,
+          "new_lots": 89.0,
+          "weight": 2.62,
+          "lots": 89.0
         }
       ]
     }
@@ -1065,18 +1052,18 @@
       "etf_code": "00980A",
       "etf_name": "主動野村臺灣優選",
       "data_date": "2026-08-10",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "5904",
           "stock_name": "寶雅",
           "market": "TW",
           "old_lots": 312.45,
           "new_lots": 3124.5,
-          "diff": 2812.05,
-          "direction": "up"
+          "ratio": 10.0
         }
       ]
     },
@@ -1183,7 +1170,7 @@
       "etf_code": "00984A",
       "etf_name": "主動安聯台灣高息",
       "data_date": "2026-08-10",
-      "total_changes": 21,
+      "total_changes": 20,
       "added": [],
       "removed": [
         {
@@ -1321,15 +1308,6 @@
           "direction": "up"
         },
         {
-          "stock_code": "5904",
-          "stock_name": "寶雅",
-          "market": "TW",
-          "old_lots": 40.0,
-          "new_lots": 400.0,
-          "diff": 360.0,
-          "direction": "up"
-        },
-        {
           "stock_code": "2476",
           "stock_name": "鉅祥",
           "market": "TW",
@@ -1364,6 +1342,16 @@
           "new_lots": 30.0,
           "diff": 2.0,
           "direction": "up"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "5904",
+          "stock_name": "寶雅",
+          "market": "TW",
+          "old_lots": 40.0,
+          "new_lots": 400.0,
+          "ratio": 10.0
         }
       ]
     },
@@ -1667,7 +1655,7 @@
       "etf_code": "00999A",
       "etf_name": "主動野村臺灣高息",
       "data_date": "2026-08-10",
-      "total_changes": 10,
+      "total_changes": 9,
       "added": [],
       "removed": [
         {
@@ -1724,15 +1712,6 @@
           "direction": "up"
         },
         {
-          "stock_code": "5904",
-          "stock_name": "寶雅",
-          "market": "TW",
-          "old_lots": 177.0,
-          "new_lots": 1770.0,
-          "diff": 1593.0,
-          "direction": "up"
-        },
-        {
           "stock_code": "9938",
           "stock_name": "百和",
           "market": "TW",
@@ -1758,6 +1737,16 @@
           "new_lots": 148.0,
           "diff": -98.0,
           "direction": "down"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "5904",
+          "stock_name": "寶雅",
+          "market": "TW",
+          "old_lots": 177.0,
+          "new_lots": 1770.0,
+          "ratio": 10.0
         }
       ]
     }

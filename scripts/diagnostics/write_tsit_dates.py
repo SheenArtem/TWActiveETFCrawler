@@ -1,13 +1,16 @@
 """
 Check date behavior for TSIT scraper
 """
+from pathlib import Path
+
 from src.tsit_scraper import TSITScraper
 import urllib3
 urllib3.disable_warnings()
 
-output_file = "check_tsit_results.txt"
+output_file = Path("logs/diagnostics/check_tsit_results.txt")
+output_file.parent.mkdir(parents=True, exist_ok=True)
 
-with open(output_file, "w", encoding="utf-8") as f:
+with output_file.open("w", encoding="utf-8") as f:
     f.write("=== Testing TSIT (00987A) ===\n")
     tsit = TSITScraper()
     for date in ['2026-01-26', '2026-01-27', '2026-01-28']:

@@ -1,9 +1,9 @@
 {
   "date": "2026-07-28",
-  "update_time": "2026-12-02 19:42:53",
+  "update_time": "2026-12-05 00:29:53",
   "summary": {
-    "total_etfs": 13,
-    "total_changes": 53
+    "total_etfs": 8,
+    "total_changes": 46
   },
   "change_distribution": [
     {
@@ -22,19 +22,14 @@
       "count": 4
     },
     {
-      "etf_code": "00404A",
-      "etf_name": "主動聯博動能50",
-      "count": 1
-    },
-    {
       "etf_code": "00405A",
       "etf_name": "主動富邦台灣龍耀",
-      "count": 6
+      "count": 5
     },
     {
       "etf_code": "00981A",
       "etf_name": "主動統一台股增長",
-      "count": 3
+      "count": 2
     },
     {
       "etf_code": "00982A",
@@ -42,86 +37,17 @@
       "count": 19
     },
     {
-      "etf_code": "00984A",
-      "etf_name": "主動安聯台灣高息",
-      "count": 1
-    },
-    {
       "etf_code": "00985A",
       "etf_name": "主動野村台灣50",
       "count": 9
     },
     {
-      "etf_code": "00991A",
-      "etf_name": "主動復華未來50",
-      "count": 1
-    },
-    {
       "etf_code": "00992A",
       "etf_name": "主動群益科技創新",
-      "count": 1
-    },
-    {
-      "etf_code": "00994A",
-      "etf_name": "主動第一金台股優",
-      "count": 1
-    },
-    {
-      "etf_code": "00995A",
-      "etf_name": "主動中信台灣卓越",
       "count": 1
     }
   ],
   "hot_stocks": [
-    {
-      "stock_code": "2449",
-      "stock_name": "京元電子",
-      "market": "TW",
-      "total_adjustments": 5,
-      "net_change": 402.4,
-      "etf_details": [
-        {
-          "etf_code": "00405A",
-          "etf_name": "主動富邦台灣龍耀",
-          "adjustment": 39.65,
-          "new_lots": 832.65,
-          "weight": 0.7928,
-          "lots": 832.65
-        },
-        {
-          "etf_code": "00981A",
-          "etf_name": "主動統一台股增長",
-          "adjustment": 354.45,
-          "new_lots": 7443.45,
-          "weight": 0.7,
-          "lots": 7443.45
-        },
-        {
-          "etf_code": "00991A",
-          "etf_name": "主動復華未來50",
-          "adjustment": 0.45,
-          "new_lots": 9.45,
-          "weight": 0.003,
-          "lots": 9.45
-        },
-        {
-          "etf_code": "00994A",
-          "etf_name": "主動第一金台股優",
-          "adjustment": 4.0,
-          "new_lots": 84.0,
-          "weight": 0.45,
-          "lots": 84.0
-        },
-        {
-          "etf_code": "00995A",
-          "etf_name": "主動中信台灣卓越",
-          "adjustment": 3.85,
-          "new_lots": 80.85,
-          "weight": 0.43,
-          "lots": 80.85
-        }
-      ]
-    },
     {
       "stock_code": "2454",
       "stock_name": "聯發科",
@@ -223,31 +149,6 @@
       ]
     },
     {
-      "stock_code": "5876",
-      "stock_name": "上海商銀",
-      "market": "TW",
-      "total_adjustments": 2,
-      "net_change": 42.03,
-      "etf_details": [
-        {
-          "etf_code": "00404A",
-          "etf_name": "主動聯博動能50",
-          "adjustment": 14.23,
-          "new_lots": 1437.23,
-          "weight": 1.961023,
-          "lots": 1437.23
-        },
-        {
-          "etf_code": "00984A",
-          "etf_name": "主動安聯台灣高息",
-          "adjustment": 27.8,
-          "new_lots": 2807.8,
-          "weight": 1.38,
-          "lots": 2807.8
-        }
-      ]
-    },
-    {
       "stock_code": "3583",
       "stock_name": "辛耘",
       "market": "TW",
@@ -336,6 +237,40 @@
           "new_lots": 46.92,
           "weight": 0.2,
           "lots": 46.92
+        }
+      ]
+    },
+    {
+      "stock_code": "6415",
+      "stock_name": "矽力*-KY",
+      "market": "TW",
+      "total_adjustments": 1,
+      "net_change": -66.0,
+      "etf_details": [
+        {
+          "etf_code": "00403A",
+          "etf_name": "主動統一升級50",
+          "adjustment": -66.0,
+          "new_lots": 834.0,
+          "weight": 0.22,
+          "lots": 834.0
+        }
+      ]
+    },
+    {
+      "stock_code": "3450",
+      "stock_name": "聯鈞",
+      "market": "TW",
+      "total_adjustments": 1,
+      "net_change": 100.0,
+      "etf_details": [
+        {
+          "etf_code": "00403A",
+          "etf_name": "主動統一升級50",
+          "adjustment": 100.0,
+          "new_lots": 300.0,
+          "weight": 0.08,
+          "lots": 300.0
         }
       ]
     }
@@ -457,18 +392,18 @@
       "etf_code": "00404A",
       "etf_name": "主動聯博動能50",
       "data_date": "2026-07-28",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "5876",
           "stock_name": "上海商銀",
           "market": "TW",
           "old_lots": 1423.0,
           "new_lots": 1437.23,
-          "diff": 14.23,
-          "direction": "up"
+          "ratio": 1.01
         }
       ]
     },
@@ -476,7 +411,7 @@
       "etf_code": "00405A",
       "etf_name": "主動富邦台灣龍耀",
       "data_date": "2026-07-28",
-      "total_changes": 6,
+      "total_changes": 5,
       "added": [],
       "removed": [],
       "modified": [
@@ -508,15 +443,6 @@
           "direction": "down"
         },
         {
-          "stock_code": "2449",
-          "stock_name": "京元電子",
-          "market": "TW",
-          "old_lots": 793.0,
-          "new_lots": 832.65,
-          "diff": 39.65,
-          "direction": "up"
-        },
-        {
           "stock_code": "6291",
           "stock_name": "沛亨",
           "market": "TW",
@@ -534,13 +460,23 @@
           "diff": 13.3,
           "direction": "up"
         }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "2449",
+          "stock_name": "京元電子",
+          "market": "TW",
+          "old_lots": 793.0,
+          "new_lots": 832.65,
+          "ratio": 1.05
+        }
       ]
     },
     {
       "etf_code": "00981A",
       "etf_name": "主動統一台股增長",
       "data_date": "2026-07-28",
-      "total_changes": 3,
+      "total_changes": 2,
       "added": [],
       "removed": [],
       "modified": [
@@ -554,15 +490,6 @@
           "direction": "down"
         },
         {
-          "stock_code": "2449",
-          "stock_name": "京元電子",
-          "market": "TW",
-          "old_lots": 7089.0,
-          "new_lots": 7443.45,
-          "diff": 354.45,
-          "direction": "up"
-        },
-        {
           "stock_code": "5439",
           "stock_name": "高技",
           "market": "TW",
@@ -570,6 +497,16 @@
           "new_lots": 1586.0,
           "diff": -694.0,
           "direction": "down"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "2449",
+          "stock_name": "京元電子",
+          "market": "TW",
+          "old_lots": 7089.0,
+          "new_lots": 7443.45,
+          "ratio": 1.05
         }
       ]
     },
@@ -758,18 +695,18 @@
       "etf_code": "00984A",
       "etf_name": "主動安聯台灣高息",
       "data_date": "2026-07-28",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "5876",
           "stock_name": "上海商銀",
           "market": "TW",
           "old_lots": 2780.0,
           "new_lots": 2807.8,
-          "diff": 27.8,
-          "direction": "up"
+          "ratio": 1.01
         }
       ]
     },
@@ -868,18 +805,18 @@
       "etf_code": "00991A",
       "etf_name": "主動復華未來50",
       "data_date": "2026-07-28",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "2449",
           "stock_name": "京元電子",
           "market": "TW",
           "old_lots": 9.0,
           "new_lots": 9.45,
-          "diff": 0.45,
-          "direction": "up"
+          "ratio": 1.05
         }
       ]
     },
@@ -906,18 +843,18 @@
       "etf_code": "00994A",
       "etf_name": "主動第一金台股優",
       "data_date": "2026-07-28",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "2449",
           "stock_name": "京元電子",
           "market": "TW",
           "old_lots": 80.0,
           "new_lots": 84.0,
-          "diff": 4.0,
-          "direction": "up"
+          "ratio": 1.05
         }
       ]
     },
@@ -925,18 +862,18 @@
       "etf_code": "00995A",
       "etf_name": "主動中信台灣卓越",
       "data_date": "2026-07-28",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "2449",
           "stock_name": "京元電子",
           "market": "TW",
           "old_lots": 77.0,
           "new_lots": 80.85,
-          "diff": 3.85,
-          "direction": "up"
+          "ratio": 1.05
         }
       ]
     }

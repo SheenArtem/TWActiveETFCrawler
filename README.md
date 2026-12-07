@@ -10,17 +10,31 @@
 
 從專案根目錄執行 `python -m http.server 8000 --bind 127.0.0.1 --directory docs`，以瀏覽器開啟 [本機觀測站](http://127.0.0.1:8000/) 即可使用隨專案保存的報表。
 
+## 📁 專案結構
+
+| 想做什麼 | 從這裡開始 |
+| --- | --- |
+| 執行每日抓取或查詢統計 | [main.py](main.py) |
+| 找各投信的爬蟲、持股分析與報表程式 | [src/](src/) |
+| 查持股資料庫與成分股名稱 | [data/](data/) |
+| 看觀測站與逐日報表 | [網站與 JSON 資料](docs/) · [文字與 Markdown 日報](reports/) |
+| 回補持股、重生報表或同步封存檔 | [scripts/](scripts/) · [資料封存指南](.ai/guides/data-archive.md) |
+| 手動比對投信回傳資料或資料庫中的股數 | [查核腳本](scripts/diagnostics/) · [2026 年 1 月查核紀錄](scripts/diagnostics/2026-01/) |
+| 找自動測試及執行方式 | [日期防護回歸測試](test_duplicate_guard.py) · [其他測試](tests/) · [GitHub Actions 測試流程](.github/workflows/tests.yml) |
+| 維護投信來源、日期規則或新增 ETF | [專案規則與指南索引](AGENTS.md) |
+
+手動查核從專案根目錄以模組名稱執行。例如 `python -m scripts.diagnostics.check_stored_holdings` 會唯讀查詢 00981A 的資料日期與三檔股票的股數。兩支 `write_*` 腳本把新結果寫到 `logs/diagnostics/`。1 月的目錄保留當時的三份輸出，以及會刪除指定日期持股的舊清理腳本原文（`.py.txt`）。
+
 ## ✨ 功能特色
 
 - ✅ **多家投信支援**：EZMoney、野村、群益、復華、中信、第一金、台新、安聯、國泰、摩根、富邦、聯博、兆豐、凱基、永豐
-- ✅ **每日自動抓取**：主觸發是 Cloudflare Workers Cron（台北 18:25），GitHub Actions 另有較晚的後備班次（cron 設 UTC 13:00；GitHub 的排程會延遲，2026-11 實測落在隔日台北 03:54–06:57）
-- ✅ **兆豐由開發機補**：兆豐官網擋 GitHub runner 的 IP，00996A 改由開發機的 Windows 排程每天補進來（[做法](.ai/guides/data-sources.md)）
+- ✅ **每日自動抓取**：雲端班次更新各投信，兆豐 00996A 由開發機補抓。[每日更新排程](#每日更新排程)
 - ✅ **變動追蹤**：自動偵測並報告成分股變動（新增/移除/持股變化）
 - ✅ **沒有新資料會講明**：來源當天沒更新的 ETF，報表與首頁會標出它停在哪一天，舊的變動不會被當成當天的再列一次
 - ✅ **持股單位顯示**：以台灣習慣的「張」為單位（1張 = 1000股）；海外成分股標「千股」
 - ✅ **SQLite 資料庫**：查詢快速，資料完整保存
 - ✅ **防封鎖機制**：隨機延遲、User-Agent 輪換
-- ✅ **自動清理**：保留 365 天資料，資料庫大小可控
+- ✅ **持股永久保留**：完整歷史存在開發機的封存檔；repo 裡的資料庫保留最近一年，較早的先封存再移出（[做法](.ai/guides/data-archive.md)）
 - ✅ **完整日誌**：詳細記錄執行狀況和錯誤
 
 ## 📊 支援的投信 ETF
@@ -129,10 +143,17 @@ REPORTS_DIR=reports                # 報告儲存目錄
 - 任何股數變化（即使只有 1 股）都會被偵測
 - 權重變化 >= 0.5% 會特別標註
 - 報告會同時顯示權重和持股（張數）的變化
+- 配股、分割造成的股數變動（同一資料日有兩家以上投信的 ETF 以相同比例變動）標成「除權調整」另列，不計入增持、減持、變動筆數與熱門調整股票
 
-## 🤖 GitHub Actions 自動化
+## 每日更新排程
 
-系統已配置每天早上 6:00（台北時間）自動執行。
+| 班次 | 排定時間（台北） | 工作 |
+| --- | --- | --- |
+| 主班次 | 每日 18:25 | Cloudflare Workers 觸發 GitHub Actions，執行 `python main.py --all` 並發布日報。[每日工作流程](.github/workflows/daily-scraper.yml) |
+| 兆豐回補 | 每日 19:10、22:10 | 兆豐官網限制 GitHub 執行機的來源 IP，由開發機補抓 00996A。[Windows 排程設定](scripts/setup_local_megafunds_job.ps1) |
+| 後備班次 | 每日 21:00（UTC 13:00） | GitHub 排程可能延至隔日才啟動。工作流程依啟動時刻與寫入進度決定是否補跑。[日期與早退規則](.ai/guides/date-alignment.md) |
+
+報表列出各檔實際的持股資料日。第一金兩檔及 00988A 通常落後一個交易日。[各投信資料來源](.ai/guides/data-sources.md)
 
 ### 設定步驟
 
@@ -144,54 +165,11 @@ REPORTS_DIR=reports                # 報告儲存目錄
    - 勾選 "Allow GitHub Actions to create and approve pull requests"
    - 點擊 Save
 
-3. **手動測試**
-   - 進入 Actions 標籤
-   - 選擇 "Daily ETF Scraper"
-   - 點擊 "Run workflow"
+3. **手動驗證**
+   - 程式回歸測試使用 Actions 的「Tests」工作流程。
+   - 要實際試跑抓取時，在臨時分支執行「Daily ETF Scraper」。流程會把資料庫與報表提交到選取的分支。
 
-## 📁 專案結構
-
-```
-TWActiveETFCrawler/
-├── .github/workflows/
-│   └── daily-scraper.yml       # GitHub Actions 工作流程
-├── src/
-│   ├── config.py               # 配置管理
-│   ├── database.py             # 資料庫管理
-│   ├── holdings_analyzer.py    # 變動分析模組（新）
-│   ├── stock_markets.py        # 成分股代號慣例（台股／海外 Bloomberg 代號）與報表單位
-│   ├── ezmoney_scraper.py      # EZMoney 爬蟲
-│   ├── nomura_scraper.py       # 野村投信爬蟲
-│   ├── capital_scraper.py      # 群益投信爬蟲
-│   ├── fhtrust_scraper.py      # 復華投信爬蟲
-│   ├── ctbc_scraper.py         # 中信投信爬蟲
-│   ├── fsitc_scraper.py        # 第一金投信爬蟲
-│   ├── tsit_scraper.py         # 台新投信爬蟲
-│   ├── allianz_scraper.py      # 安聯投信爬蟲
-│   ├── cathay_scraper.py       # 國泰投信爬蟲
-│   ├── morgan_scraper.py       # 摩根投信爬蟲（PCF xlsx）
-│   ├── fubon_scraper.py        # 富邦投信爬蟲（基金資產頁 HTML）
-│   ├── abfunds_scraper.py      # 聯博投信爬蟲（持股 xlsx）
-│   ├── megafunds_scraper.py    # 兆豐投信爬蟲（申購買回清單 WebForms postback）
-│   ├── kgi_scraper.py          # 凱基投信爬蟲（申購買回清單 partial view）
-│   ├── sinopac_scraper.py      # 永豐投信爬蟲（現金申購買回清單 SSR）
-│   └── utils.py                # 工具函數
-├── scripts/
-│   ├── check_stale_sources.py        # 每日班次最後一步：來源停更就讓班次失敗
-│   ├── pinned_reports.py             # 重生已發布的報表（只有指定的 ETF 用新資料）
-│   ├── regenerate_reports.py         # 名稱或版面改了之後重畫全部報表
-│   ├── backfill_megafunds.py         # 從開發機補兆豐 00996A 並重生受影響的報表
-│   ├── local_megafunds_job.ps1       # 開發機排程跑的那一支（同步、回補、commit、push）
-│   ├── setup_local_megafunds_job.ps1 # 建立專用 clone 與 Windows 排程
-│   └── update_trading_calendar.py    # 證交所休市日清單更新
-├── data/
-│   └── etf_holdings.db         # SQLite 資料庫
-├── logs/                       # 日誌檔案
-├── reports/                    # 變動報告（新）
-├── main.py                     # 主程式
-├── requirements.txt
-└── README.md
-```
+觀測站的發布設定與自行執行全部投信的 Windows 批次排程，各有獨立操作說明。[GitHub Pages 設定](GITHUB_PAGES_SETUP.md) · [Windows 全量更新排程](WINDOWS_SCHEDULER_GUIDE.md)
 
 ## 💾 資料庫結構
 
@@ -219,6 +197,10 @@ TWActiveETFCrawler/
 | date | TEXT | 日期 (YYYY-MM-DD) |
 | created_at | TEXT | 建立時間 |
 
+### 基金規模表 (fund_assets)
+
+每檔 ETF 每個資料日保留一筆基金淨資產價值。`etf_code` 與 `date` 是複合主鍵，`net_assets` 以元計，`created_at` 記錄建立時間。[資料表定義](src/database.py)
+
 ## 📖 使用範例
 
 ### Python 查詢
@@ -227,7 +209,7 @@ TWActiveETFCrawler/
 from src.database import Database
 from src.config import DB_FULL_PATH
 
-db = Database(DB_FULL_PATH)
+db = Database(DB_FULL_PATH, read_only=True)
 
 # 查詢最新持股
 holdings = db.get_holdings_by_date('2026-01-26', '00981A')
@@ -243,7 +225,7 @@ import pandas as pd
 from src.database import Database
 from src.config import DB_FULL_PATH
 
-db = Database(DB_FULL_PATH)
+db = Database(DB_FULL_PATH, read_only=True)
 holdings = db.get_holdings_by_date('2026-01-26', '00981A')
 
 df = pd.DataFrame(holdings)
@@ -258,7 +240,7 @@ from src.holdings_analyzer import HoldingsAnalyzer
 from src.database import Database
 from src.config import DB_FULL_PATH
 
-db = Database(DB_FULL_PATH)
+db = Database(DB_FULL_PATH, read_only=True)
 analyzer = HoldingsAnalyzer(db)
 
 # 偵測今天的變動
@@ -275,7 +257,6 @@ if changes_dict:
 ```bash
 # 資料庫設定
 DB_PATH=data/etf_holdings.db
-DATA_RETENTION_DAYS=365
 
 # 爬蟲設定
 REQUEST_DELAY_MIN=1.0
@@ -293,36 +274,9 @@ SAVE_CHANGE_REPORTS=True
 REPORTS_DIR=reports
 ```
 
-## 🔧 添加新的 ETF
+## 🔧 新增 ETF
 
-### 1. 確認投信類型
-
-查看該 ETF 是由哪家投信發行，找到對應的 scraper 檔案。
-
-### 2. 編輯對應的 scraper
-
-例如要添加 EZMoney 的新 ETF：
-
-```python
-# 編輯 src/ezmoney_scraper.py
-EZMONEY_ETF_CODES = {
-    '00981A': '49YTW',  # 現有
-    '00XXX': 'XXXXX',   # 新增（需找出 fundCode）
-}
-```
-
-### 3. 執行測試
-
-```bash
-python main.py --ezmoney
-```
-
-## 📋 執行時間說明
-
-- **GitHub Actions**：每天台北時間早上 06:00 執行
-- **資料更新時間**：
-  - EZMoney ETF：當日下午 18:00 後更新（當日資料）
-  - 其他投信 ETF：通常 T+1 更新（前一交易日資料）
+先確認追蹤範圍，依投信官網的基金全名核對代碼，再登錄證交所簡稱。各家的代碼對照表與驗證步驟見[新增 ETF 指南](.ai/guides/adding-an-etf.md)。
 
 ## ❓ 常見問題
 
@@ -332,11 +286,11 @@ A: 如果兩天之間沒有任何成分股變動（新增/移除/股數變化）
 
 ### Q: 資料從哪裡來？
 
-持股資料取自各家投信官網。行情檔 `docs/etf_market_data.json` 的開高低收、成交股數、成交金額與漲跌取自證交所的 ETF 每日收盤表，`quote_date` 是該筆行情的交易日。當日缺行情的 ETF 仍列在檔內，行情欄位為 `null`。無成交的價格與證交所標記「不比價」的漲跌也以 `null` 表示。基金規模取自 Yahoo 股市，使用獨立的規模日期 `aum_date`。
+持股資料取自各家投信官網。行情檔 `docs/etf_market_data.json` 的開高低收、成交股數、成交金額與漲跌取自證交所的 ETF 每日收盤表，`quote_date` 是該筆行情的交易日。當日缺行情的 ETF 仍列在檔內，行情欄位為 `null`。無成交的價格與證交所標記「不比價」的漲跌也以 `null` 表示。基金規模（`aum`、`aum_billion`）取自各投信申購買回清單上的「基金淨資產價值」，與持股同一份揭露一起抓取並存進資料庫；`aum_date` 是清單自己標示的基準日，也就是該檔持股的資料日期，可能早於 `quote_date`。讀不到規模的 ETF，`aum` 與 `aum_billion` 為 0、`aum_date` 為空字串。
 
 ### Q: 資料庫會不會太大？
 
-A: 採用滾動保留 365 天策略，資料庫維持在 50-60 MB，完全在 GitHub 限制內。
+A: 持股資料永久保留，分兩處存放。完整歷史在開發機的封存檔（預設 `%LOCALAPPDATA%\TWActiveETFCrawler\archive\etf_holdings_archive.db`），由每天補兆豐的那個排程順便同步；repo 裡的 `data/etf_holdings.db` 保留最近 365 天，而且檔案不超過 48 MiB（超過就再往後移出），較早的資料要先確認封存檔裡有一模一樣的列才會移出。GitHub 單一檔案超過 50 MiB 會警告、超過 100 MiB 會拒絕推送，所以上限訂在警告門檻之下；2026-12 時資料庫約 30 MiB（18.3 萬列、202 個交易日），以追蹤 26 檔的寫入量估算每年約增加 49 MiB，所以實際留在 repo 的大約是最近 11～12 個月。每日班次不清理任何資料，清理只在開發機做：開發機長期關機時 repo 的資料庫只會繼續長大，不會遺失資料。規則、查詢較早資料的方法與封存檔遺失時的救法見 [資料封存指南](.ai/guides/data-archive.md)。
 
 ### Q: 可以在本地執行嗎？
 

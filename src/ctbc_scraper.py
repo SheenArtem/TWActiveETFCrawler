@@ -15,6 +15,8 @@ from .config import (
     REQUEST_DELAY_MIN,
     REQUEST_DELAY_MAX
 )
+from .fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
+from .stock_markets import market_of, normalize_code
 
 
 # 中信投信 ETF 基金代碼對照表
@@ -160,6 +162,9 @@ class CTBCScraper:
                         
                         # 解析 Excel
                         holdings = self._parse_excel(temp_file, date)
+                        # 基金規模也在同一個檔案裡；暫存檔只在這個區塊內存在，所以在這裡讀
+                        attach_fund_net_assets(holdings, f"CTBC fund {fund_id}",
+                                               lambda: self._parse_fund_net_assets(temp_file))
                         
                     else:
                         logger.error("Download button not found")
@@ -224,6 +229,29 @@ class CTBCScraper:
         )
         return fallback, False
 
+    @staticmethod
+    def _parse_fund_net_assets(file_path) -> Optional[float]:
+        """
+        基金規模：Excel 表頭「基金資產」區「基金淨資產(台幣)」右邊的金額（元），
+        與持股同一個檔案、同一個「資料日期」。用同區的「基金在外流通單位數(單位)」與
+        「基金每單位淨值(台幣)」自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；表頭區沒有這個欄位時回 None
+        """
+        import pandas as pd
+        head = pd.read_excel(file_path, header=None, nrows=12)
+        fields = {}
+        for _, row in head.iterrows():
+            values = [v for v in row.tolist() if pd.notna(v) and str(v).strip() != '']
+            if len(values) >= 2:
+                fields.setdefault(str(values[0]).strip(), values[1])
+        return checked_net_assets(
+            parse_amount(fields.get('基金淨資產(台幣)')),
+            parse_amount(fields.get('基金在外流通單位數(單位)')),
+            parse_amount(fields.get('基金每單位淨值(台幣)')),
+        )
+
     def _parse_excel(self, file_path, date):
         """
         解析下載的 Excel 檔案
@@ -264,10 +292,13 @@ class CTBCScraper:
                         weight_col = next((c for c in df.columns if "權重" in str(c)), None)
                         
                         if code_col and name_col:
-                            code = str(row[code_col]).strip().split('.')[0] # 處理可能的浮點數代碼
+                            # 數字代號被讀成浮點數時去掉尾端的 .0；其餘照抄
+                            code = normalize_code(re.sub(r'\.0$', '', str(row[code_col]).strip()))
                             name = str(row[name_col]).strip()
                             
-                            if code.isdigit() and len(code) == 4:
+                            # 只收股票代號（判定在 src/stock_markets.py）；同一張表後段的期貨、
+                            # 選擇權列在這一欄是 TX、C 這類代號，會被排除
+                            if market_of(code) is not None:
                                 shares = 0
                                 weight = 0.0
                                 
@@ -304,12 +335,12 @@ class CTBCScraper:
             if len(cells) >= 5:
                 # 假設: Index, Code, Name(Ch), Name(En), Shares, Weight
                 try:
-                    code = cells[1].inner_text().strip()
+                    code = normalize_code(cells[1].inner_text())
                     name = cells[2].inner_text().strip()
                     shares = self._parse_number(cells[4].inner_text())
                     weight = self._parse_percentage(cells[5].inner_text())
                     
-                    if code.isdigit() and len(code) == 4:
+                    if market_of(code) is not None:
                         holdings.append({
                             'stock_code': code,
                             'stock_name': name,
