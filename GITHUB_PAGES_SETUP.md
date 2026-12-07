@@ -1,194 +1,35 @@
 # GitHub Pages 設定指南
 
-## 📊 報告系統說明
+持股觀測站的發布目錄是 `docs/`。每日報表的網頁與 JSON 以報表日期命名，每檔 ETF 的實際持股日列在報表內。
 
-本系統現在會自動生成三種格式的報告：
+## 啟用 GitHub Pages
 
-1. **TXT 格式** (`reports/changes_YYYY-MM-DD.txt`) - 純文字報告，向後兼容
-2. **Markdown 格式** (`reports/changes_YYYY-MM-DD.md`) - 簡潔列表式，適合 GitHub 閱讀
-3. **HTML 格式** (`docs/report_YYYY-MM-DD.html`) - 互動式圖表儀表板，用於 GitHub Pages
+1. 確認 `main` 分支包含 `docs/index.html`、`docs/assets/` 與報表資料。
+2. 在 GitHub 儲存庫開啟 **Settings → Pages**，選擇從分支發布，分支選 `main`，目錄選 `/docs`，然後儲存。
+3. 部署完成後，從 Pages 設定頁開啟網站。之後每日工作流程將新的報表提交到 `main` 時，網站會隨之更新。[每日工作流程](.github/workflows/daily-scraper.yml)
 
-## 🚀 啟用 GitHub Pages
+## 報表檔案
 
-### 步驟 1：推送代碼到 GitHub
+| 位置 | 用途 |
+| --- | --- |
+| `docs/index.html`、`docs/assets/` | 觀測站首頁、互動查詢程式與樣式 |
+| `docs/reports_index.json` | 已發布的報表日期索引 |
+| `docs/report_YYYY-MM-DD.html`、`docs/data_YYYY-MM-DD.json` | 單日報表頁與對應資料 |
+| `docs/etf_market_data.json` | ETF 行情與基金規模 |
+| `reports/changes_YYYY-MM-DD.txt`、`reports/changes_YYYY-MM-DD.md` | 可直接閱讀的純文字與 Markdown 日報 |
 
-```bash
-git add .
-git commit -m "Add report generation system with Markdown and HTML formats"
-git push origin main
-```
+## 本機預覽與版面維護
 
-### 步驟 2：啟用 GitHub Pages
-
-1. 前往您的 GitHub 倉庫
-2. 點擊 **Settings** (設定)
-3. 在左側選單找到 **Pages**
-4. 在 **Source** 下拉選單中選擇：
-   - **Branch**: `main`
-   - **Folder**: `/docs`
-5. 點擊 **Save** (儲存)
-
-### 步驟 3：等待部署
-
-- GitHub 會自動部署您的網站
-- 通常需要 1-2 分鐘
-- 部署完成後，您會看到網址：`https://yourusername.github.io/TWActiveETFCrawler/`
-
-## 📁 檔案結構
-
-```
-TWActiveETFCrawler/
-├── reports/                    # 報告目錄
-│   ├── changes_2026-01-27.txt # 純文字報告
-│   └── changes_2026-01-27.md  # Markdown 報告
-├── docs/                       # GitHub Pages 目錄
-│   ├── index.html             # 主頁面（報告列表）
-│   ├── report_2026-01-27.html # 每日報告頁面
-│   ├── data_2026-01-27.json   # 報告資料（JSON）
-│   └── reports_index.json     # 報告索引
-└── src/
-    ├── holdings_analyzer.py   # 分析器（含 Markdown 生成）
-    ├── report_generator.py    # HTML 報告生成器
-    └── report_manager.py      # 報告管理器
-```
-
-## 🎨 報告格式說明
-
-### Markdown 報告（提案 A）
-
-- ✅ 簡潔的表格式呈現
-- ✅ 使用 `<details>` 折疊區塊
-- ✅ Emoji 標示增減方向（📈📉）
-- ✅ 適合在 GitHub 上直接閱讀
-
-**範例**：查看 `reports/changes_2026-01-27.md`
-
-### HTML 報告（提案 B）
-
-- ✅ 互動式圖表（Chart.js）
-- ✅ 圓餅圖顯示變動分布
-- ✅ 長條圖顯示熱門調整股票
-- ✅ 響應式設計（手機友善）
-- ✅ Dark Mode 支援
-
-**範例**：開啟 `docs/report_2026-01-27.html` 或訪問 GitHub Pages
-
-## 🔄 自動更新流程
-
-每次執行 `python main.py --all` 時：
-
-1. 系統抓取最新的 ETF 持股資料
-2. 偵測持股變動
-3. 自動生成三種格式的報告：
-   - TXT → `reports/`
-   - Markdown → `reports/`
-   - HTML + JSON → `docs/`
-4. 更新報告索引 (`docs/reports_index.json`)
-5. 推送到 GitHub 後，GitHub Pages 自動更新
-
-## 📱 網頁功能
-
-### 主頁面 (`index.html`)
-
-- 📊 統計資訊卡片
-- 📋 歷史報告列表
-- 🌙 深色模式切換
-- 📱 響應式設計
-
-### 報告頁面 (`report_YYYY-MM-DD.html`)
-
-- 📈 變動分布圓餅圖
-- 🔥 熱門調整股票 TOP 10
-- 📋 詳細變動明細表
-- 🎨 漸層背景設計
-
-## 🛠️ 自訂設定
-
-### 修改網頁標題
-
-編輯 `docs/index.html`：
-
-```html
-<title>您的標題</title>
-<h1>📊 您的標題</h1>
-```
-
-### 修改 GitHub 連結
-
-編輯 `docs/index.html` 底部：
-
-```html
-<a href="https://github.com/yourusername/TWActiveETFCrawler" target="_blank">GitHub</a>
-```
-
-### 修改報告保留天數
-
-編輯 `src/report_manager.py`：
-
-```python
-# 只保留最近 90 天的記錄
-reports = reports[:90]  # 改成您想要的天數
-```
-
-## 📝 使用範例
-
-### 查看最新報告
-
-1. **Markdown 格式**：
-   ```bash
-   cat reports/changes_2026-01-27.md
-   ```
-
-2. **網頁格式**：
-   訪問 `https://yourusername.github.io/TWActiveETFCrawler/`
-
-### 下載報告資料
+在專案根目錄啟動靜態伺服器，即可瀏覽工作目錄中的觀測站。
 
 ```bash
-# 下載 JSON 格式
-curl https://yourusername.github.io/TWActiveETFCrawler/data_2026-01-27.json
+python -m http.server 8000 --bind 127.0.0.1 --directory docs
 ```
 
-## 🔧 故障排除
+開啟 [本機觀測站](http://127.0.0.1:8000/)。
 
-### 問題：GitHub Pages 沒有更新
+共用版面在 [HTML 範本](src/templates/site.html)，樣式與互動程式在 [網站資源目錄](docs/assets/)。修改共用版面後，執行 `python scripts/render_report_pages.py`，會依已發布的 JSON 重生首頁與每日 HTML。加上 `--check` 可比對現有頁面。[頁面產生工具](scripts/render_report_pages.py)
 
-**解決方案**：
-1. 確認 `docs/` 目錄已推送到 GitHub
-2. 檢查 GitHub Actions 是否有錯誤
-3. 等待 1-2 分鐘讓 GitHub 重新部署
+## 網站沒有更新時
 
-### 問題：圖表沒有顯示
-
-**解決方案**：
-1. 檢查瀏覽器控制台是否有錯誤
-2. 確認 `data_YYYY-MM-DD.json` 檔案存在
-3. 檢查 JSON 格式是否正確
-
-### 問題：中文顯示亂碼
-
-**解決方案**：
-- 所有 HTML 檔案都已設定 `<meta charset="UTF-8">`
-- 確保檔案以 UTF-8 編碼儲存
-
-## 📊 效能優化
-
-- 報告索引只保留最近 90 天
-- 圖表使用 CDN 載入（Chart.js）
-- 響應式圖片和佈局
-- 最小化 HTTP 請求
-
-## 🎯 下一步
-
-1. ✅ 設定 GitHub Actions 自動執行爬蟲
-2. ✅ 添加 RSS Feed 支援
-3. ✅ 實作報告比較功能
-4. ✅ 添加電子郵件通知
-
-## 📧 聯絡資訊
-
-如有問題，請開 Issue 或 Pull Request！
-
----
-
-**享受您的 ETF 追蹤系統！** 📊✨
+先在 `main` 檢查 [報表索引](docs/reports_index.json) 與對應日期的 JSON。若缺少新報表，查看每日抓取的執行紀錄。若資料已提交，再檢查 Pages 的發布分支、目錄與部署結果。

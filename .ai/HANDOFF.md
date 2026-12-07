@@ -4,15 +4,16 @@
 
 ## 目前狀態
 
-- 12/04 稽核後的修正與 12/07 追加的四項在分支 `fix/audit-data-20261207`（基底 `b50a99d`）。使用者 12/07 同意的做法：開 PR、測試全綠並在臨時分支試跑一次每日流程後合併，再用存檔回補 00401A 的 12/04。
+- 資料稽核與專案整理在 [PR #14](https://github.com/SheenArtem/TWActiveETFCrawler/pull/14)（基底 `b50a99d`）。12/07 已同意在測試與臨時分支每日試跑通過後合併，再用存檔回補 00401A 的 12/04。
   1. 摩根 00401A：PCF 裡沒有代號且市值為 0 的權利列改成略過並記警告。主線的舊程式每天都被這種列擋下整份。
   2. 基金規模：改取各投信清單的「基金淨資產價值」，隨持股寫進新表 `fund_assets`，Yahoo 來源已移除。規模連續 3 個持股資料日沒有新值，停更警報也會變紅。
   3. 除權調整：配股、分割另列，不計入異動、增減持與熱門股。每日班次在 commit 前回頭重判前 3 份報表（`pinned_reports.py --rejudge`），補固定晚一天的來源造成的漏判。歷史日報重生 17 份（78 筆純調整、4 筆除權後再買賣），其餘 183 份逐位元組不變。
   4. 研究頁「比較兩期」扣掉中間的除權：事件放在 `docs/reports_index.json` 各日的 `adjustments`（17 天、82 筆）。
   5. scraper 列篩選改用 `market_of()`；富邦仍是「代號以數字開頭」。
-  6. 持股永久保留，分兩處：完整歷史在開發機的封存檔，repo 資料庫保留最近 365 天、檔案不超過 48 MiB（GitHub 的警告門檻是 50 MiB；以目前寫入量實際約 11～12 個月），界線前每檔留最後一份快照當比較基準。清理只由開發機的兆豐排程做，在副本上做完並驗證過才換上去；每日班次不刪資料。封存檔已於 12/07 建立（`%LOCALAPPDATA%\TWActiveETFCrawler\archive\etf_holdings_archive.db`，取自 `origin/main` `b50a99d`：183,158 列、202 個資料日，與來源逐列相同）。見 [資料封存](guides/data-archive.md)。
+  6. 開發機封存完整歷史，repo 資料庫保留最近 365 天且不超過 48 MiB，界線前每檔留最後一份快照當基準。只有開發機兆豐排程會在副本驗證後清理。12/07 首次封存與 `b50a99d` 逐列相同（183,158 列、202 個資料日）。路徑與規則見 [資料封存](guides/data-archive.md)。
 - 本機核對用的是暫存腳本，不是專案測試：12/04 實抓 26/26 檔都帶規模，與「持股 × 收盤價 ÷ 權重」反推值的比在 0.9994～1.0005；除權判定與獨立參考實作逐筆相同（82 筆，含索引事件）；`pinned_reports.py --control all` 200 份逐位元組相同；`render_report_pages.py --check` 通過；封存與清理以 origin 資料庫的副本實跑（同步後逐列相同、清理後界線起的報表仍可重現）。
-- **專案測試還沒跑過**：測試只在 GitHub Actions 執行，要推上去才知道結果。新增 `tests/test_share_adjustments.py`、`test_fund_assets_db.py`、`test_fund_net_assets_parsers.py`、`test_archive_holdings.py`，並改了 `test_duplicate_guard.py`、`tests/market-data.test.mjs`、`test_etf_market_data.py`、`test_morgan_scraper.py`。
+- `1ee6360` 的 [Tests](https://github.com/SheenArtem/TWActiveETFCrawler/actions/runs/47731247402) 通過，[臨時分支每日流程](https://github.com/SheenArtem/TWActiveETFCrawler/actions/runs/47731373397) 的抓取、除權重判與停更檢查皆已執行成功。測試異動見 `0256810`。
+- 手動查核工具與 1 月紀錄已整理到 `scripts/diagnostics/`，入口與排程見 [README](../README.md)。已核對 9 支工具的語法、模組路徑、文件連結與工作流程入口。整理提交的測試結果可在 PR 的檢查頁查閱。
 - 正式排程涵蓋 26/26 檔：18:25 主班次，加上 19:10、22:10 開發機兆豐回補。主班次完成後、兆豐補入前，網站可能短暫標出該檔沿用前次資料。
 - 行情的價、量、金額和漲跌都使用證交所指定交易日的 ETF 收盤表，行情日放在 `quote_date`。不比價的漲跌為 `null`。
 - 摩根 00401A 只納入 PCF 分類為 Equity 的明細，權重採公告值；公告未提供時，用股票市值占基金淨資產的百分比，先取小數四位，再取兩位。歷史來源與精度見資料來源指南。

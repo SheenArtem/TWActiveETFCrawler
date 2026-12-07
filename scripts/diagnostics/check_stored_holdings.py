@@ -1,7 +1,6 @@
 import sqlite3
-from datetime import datetime
 
-conn = sqlite3.connect('data/etf_holdings.db')
+conn = sqlite3.connect('file:data/etf_holdings.db?mode=ro', uri=True)
 cursor = conn.cursor()
 
 # 查詢所有日期的資料
