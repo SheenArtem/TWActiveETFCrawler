@@ -9,6 +9,8 @@
 - 紀錄目錄：$BaseDir\logs
 - 排程工作 TWActiveETFCrawler-MegaBackfill：每天在 $At 的每個時間，以目前登入的使用者執行專用 clone 裡的
   scripts/local_megafunds_job.ps1（錯過時間會在下次可以跑的時候補跑；要登入著才會跑）
+- 封存目錄：%LOCALAPPDATA%\TWActiveETFCrawler\archive，放持股完整歷史的封存檔 etf_holdings_archive.db。
+  排程第一次封存時由 scripts/archive_holdings.py 建立，規則見 .ai/guides/data-archive.md
 
 排程用這台電腦的 git 與 gh 登入狀態 push 到 main，不另外存任何憑證。
 做法與維護方式見 .ai/guides/data-sources.md「兆豐：GitHub runner 被 Akamai 依來源 IP 擋」。
@@ -16,6 +18,8 @@
 移除：
     Unregister-ScheduledTask -TaskName TWActiveETFCrawler-MegaBackfill -Confirm:$false
     然後刪掉 $BaseDir
+    封存目錄不在 $BaseDir 裡，刪 $BaseDir 不會連帶刪掉；要不要刪由使用者決定：repo 的資料庫清理過之後，
+    較早的持股只在封存檔（與 Git 歷史）裡。
 
 .PARAMETER At
 每天幾點跑（本機時間），多個時間用逗號分隔。預設 19:10,22:10：主班次（18:25）跑完之後；
@@ -75,5 +79,6 @@ if (-not $SkipTask) {
 
 Write-Host "專用 clone：$repoDir"
 Write-Host "紀錄：      $(Join-Path $BaseDir 'logs')"
+Write-Host "封存檔：    $(Join-Path $env:LOCALAPPDATA 'TWActiveETFCrawler\archive\etf_holdings_archive.db')"
 if (-not $SkipTask) { Write-Host "排程：      $taskName，每天 $At（Get-ScheduledTaskInfo -TaskName $taskName 可看上次結果）" }
 Write-Host "手動跑一次：pwsh -File `"$repoDir\scripts\local_megafunds_job.ps1`""
