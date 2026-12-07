@@ -1,12 +1,11 @@
 """
-ETF 市場資料模組 - 從證交所及 Yahoo Finance 取得 ETF 基金規模、市價、成交金額等資訊
+ETF 市場資料模組 - 從證交所取得 ETF 市價、成交金額等資訊；基金規模由呼叫端從資料庫供應
+（各投信申購買回清單上的基金淨資產價值，見 Database.get_latest_fund_assets）
 """
 import json
 import os
 import re
 import requests
-import time
-import urllib3
 from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
 from tempfile import mkstemp
@@ -15,9 +14,6 @@ from loguru import logger
 from fake_useragent import UserAgent
 
 from .trading_calendar import last_trading_day
-
-# Yahoo 基金概況請求沿用既有的憑證處理。
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 class ETFMarketDataFetcher:
@@ -90,79 +86,14 @@ class ETFMarketDataFetcher:
         logger.info(f"Fetched TWSE ETF closing quotes for {source_date}: {len(quotes)}")
         return quotes
 
-    def fetch_yahoo_fund_size(self, etf_codes: List[str]) -> Dict[str, Dict[str, Any]]:
-        """
-        從 Yahoo Finance TW 的 profile 頁面爬取 ETF 基金規模 (totalAssets)
-
-        Yahoo Finance 的 profile 頁面 HTML 中內嵌了 totalAssets 欄位，
-        可透過簡單的 HTTP GET + regex 擷取，無需 Playwright。
-
-        Args:
-            etf_codes: ETF 代碼列表
-
-        Returns:
-            Dict[str, Dict]: ETF 代碼 -> {total_assets, total_assets_date}
-        """
-        results = {}
-        yahoo_url = "https://tw.stock.yahoo.com/quote/{code}/profile"
-
-        logger.info(f"Fetching fund size from Yahoo Finance for {len(etf_codes)} ETFs")
-
-        for i, code in enumerate(etf_codes):
-            try:
-                url = yahoo_url.format(code=code)
-                resp = requests.get(
-                    url,
-                    headers={
-                        "User-Agent": self.ua.random,
-                        "Accept": "text/html,application/xhtml+xml",
-                        "Accept-Language": "zh-TW,zh;q=0.9",
-                    },
-                    timeout=15,
-                    verify=False,
-                )
-                resp.raise_for_status()
-                html = resp.text
-
-                # 擷取 totalAssets（基金總資產，單位：元）
-                m_assets = re.search(r'"totalAssets":"([^"]+)"', html)
-                total_assets = 0
-                if m_assets:
-                    try:
-                        total_assets = float(m_assets.group(1))
-                    except ValueError:
-                        pass
-
-                # 擷取 totalAssetsDate（資產日期）
-                m_date = re.search(r'"totalAssetsDate":"([^"]+)"', html)
-                assets_date = ""
-                if m_date:
-                    assets_date = m_date.group(1).replace("\\u002F", "/")
-
-                if total_assets > 0:
-                    results[code] = {
-                        "total_assets": total_assets,
-                        "total_assets_billion": round(total_assets / 1e8, 2),  # 億元
-                        "total_assets_date": assets_date,
-                    }
-                    logger.debug(
-                        f"{code}: totalAssets={total_assets/1e8:.2f} 億 ({assets_date})"
-                    )
-
-                # 禮貌性延遲，避免被封鎖
-                if i < len(etf_codes) - 1:
-                    time.sleep(0.5)
-
-            except Exception as e:
-                logger.warning(f"Failed to fetch Yahoo Finance data for {code}: {e}")
-
-        logger.info(f"Fetched fund size for {len(results)}/{len(etf_codes)} ETFs from Yahoo Finance")
-        return results
-
-    def get_etf_market_data(self, tracked_etf_codes: List[str]) -> List[Dict[str, Any]]:
+    def get_etf_market_data(self, tracked_etf_codes: List[str],
+                            fund_assets: Dict[str, Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """
         取得追蹤中的 ETF 逐檔收盤行情與基金規模，各自附來源日期。
         回傳清單以基金規模、成交金額降序排列。
+
+        fund_assets 是 Database.get_latest_fund_assets() 的結果
+        （{etf_code: {'date': 'YYYY-MM-DD', 'net_assets': 元}}）；沒有的 ETF 規模記 0、日期留空。
         """
         tracked = sorted(set(tracked_etf_codes))
         if not tracked:
@@ -170,7 +101,7 @@ class ETFMarketDataFetcher:
         quotes = self.fetch_stock_day_all()
         if not any(code in quotes for code in tracked):
             raise ValueError("TWSE closing report contains none of the tracked ETFs")
-        fund_sizes = self.fetch_yahoo_fund_size(tracked)
+        fund_sizes = fund_assets or {}
         result = []
         for code in tracked:
             quote = quotes.get(code, {})
@@ -179,7 +110,8 @@ class ETFMarketDataFetcher:
             previous = close - change if close is not None and change is not None else None
             volume = quote.get("trade_volume")
             value = quote.get("trade_value")
-            size = fund_sizes.get(code, {})
+            size = fund_sizes.get(code) or {}
+            net_assets = size.get("net_assets")
             result.append({
                 "etf_code": code, "etf_name": quote.get("name", code),
                 "quote_date": quote.get("quote_date"),
@@ -190,27 +122,29 @@ class ETFMarketDataFetcher:
                 "trade_volume": volume,
                 "trade_volume_lots": volume // 1000 if volume is not None else None,
                 "high": quote.get("high"), "low": quote.get("low"),
-                "aum": size.get("total_assets", 0),
-                "aum_billion": size.get("total_assets_billion", 0),
-                "aum_date": size.get("total_assets_date", ""),
+                "aum": net_assets if net_assets else 0,
+                "aum_billion": round(net_assets / 1e8, 2) if net_assets else 0,  # 億元
+                "aum_date": size.get("date", "").replace("-", "/") if net_assets else "",
             })
         result.sort(key=lambda row: (row["aum_billion"], row["trade_value"] or 0), reverse=True)
 
         logger.info(f"Compiled market data for {len(result)} tracked ETFs")
         return result
 
-    def save_market_data(self, tracked_etf_codes: List[str], etf_info_dict: Dict[str, str] = None) -> Path:
+    def save_market_data(self, tracked_etf_codes: List[str], etf_info_dict: Dict[str, str] = None,
+                         fund_assets: Dict[str, Dict[str, Any]] = None) -> Path:
         """
         取得並儲存 ETF 市場資料為 JSON
 
         Args:
             tracked_etf_codes: 追蹤中的 ETF 代碼列表
             etf_info_dict: ETF 代碼 -> 名稱 對照（用於補充名稱）
+            fund_assets: 基金規模，Database.get_latest_fund_assets() 的結果
 
         Returns:
             Path: JSON 檔案路徑
         """
-        market_data = self.get_etf_market_data(tracked_etf_codes)
+        market_data = self.get_etf_market_data(tracked_etf_codes, fund_assets)
 
         # 用 etf_info_dict 補充名稱
         if etf_info_dict:

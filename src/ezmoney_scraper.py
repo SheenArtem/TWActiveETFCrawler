@@ -34,6 +34,7 @@ from .config import (
     REQUEST_DELAY_MAX,
     MAX_RETRIES
 )
+from .fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
 from .stock_markets import market_of, normalize_code
 
 
@@ -479,6 +480,9 @@ class EZMoneyScraper:
                     logger.debug(f"Skipping row {idx}: {e}")
                     continue
             
+            attach_fund_net_assets(holdings, f"EZMoney {etf_code}",
+                                   lambda: self._parse_fund_net_assets(raw))
+
             logger.info(f"Parsed {len(holdings)} holdings from Excel")
         
         except Exception as e:
@@ -569,6 +573,52 @@ class EZMoneyScraper:
         match = re.match(r'(\d{4}-\d{2}-\d{2})T', text)
         return match.group(1) if match else None
 
+    @staticmethod
+    def _parse_fund_net_assets(raw: pd.DataFrame) -> Optional[float]:
+        """
+        基金規模：Excel 表頭「基金資產」區「淨資產」右邊的金額（例如 'NTD 125,362,483,310'），
+        與持股同一個檔案、同一個「資料日期」。用同區的「流通在外單位數」與「每單位淨值」自我檢查。
+        只看股票表頭（股票代號）之前的列。
+
+        Returns:
+            基金淨資產價值（元）；表頭區沒有「淨資產」時回 None
+        """
+        fields = {}
+        for i in range(len(raw)):
+            label = str(raw.iat[i, 0]).strip()
+            if label in ('股票代號', '股票代碼'):
+                break
+            if raw.shape[1] > 1:
+                fields.setdefault(label, raw.iat[i, 1])
+        return checked_net_assets(
+            parse_amount(fields.get('淨資產')),
+            parse_amount(fields.get('流通在外單位數')),
+            parse_amount(fields.get('每單位淨值')),
+        )
+
+    @staticmethod
+    def _parse_pcf_fund_net_assets(pcf: Any, data_date: str) -> Optional[float]:
+        """
+        API 備援的基金規模：GetPCF 回應 `pcf` 裡 PCFCode='NAV'（基金淨資產價值(元)）的 Amount。
+        該項的 TranDate 必須等於持股資料日期 data_date，否則丟 ValueError（不採用）。
+        用同一份的 OUT_UNIT（已發行受益權單位總數）與 P_UNIT（每受益權單位淨資產價值）自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；回應沒有 NAV 這一項時回 None
+        """
+        items = {str(item.get('PCFCode') or ''): item for item in pcf or [] if isinstance(item, dict)}
+        nav_item = items.get('NAV')
+        if not nav_item:
+            return None
+        tran_date = EZMoneyScraper._parse_api_date(nav_item.get('TranDate'))
+        if tran_date != data_date:
+            raise ValueError(f"PCF NAV TranDate {tran_date} differs from holdings date {data_date}")
+        return checked_net_assets(
+            parse_amount(nav_item.get('Amount')),
+            parse_amount((items.get('OUT_UNIT') or {}).get('Amount')),
+            parse_amount((items.get('P_UNIT') or {}).get('Amount')),
+        )
+
     def _parse_pcf_holdings(
         self,
         data: Dict[str, Any],
@@ -652,6 +702,9 @@ class EZMoneyScraper:
                 }
                 holdings.append(holding)
             
+            attach_fund_net_assets(holdings, f"EZMoney {etf_code} (API)",
+                                   lambda: self._parse_pcf_fund_net_assets(pcf, date))
+
             logger.info(f"Parsed {len(holdings)} holdings for {etf_code} on {date}")
         
         except Exception as e:

@@ -19,6 +19,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .config import REQUEST_DELAY_MIN, REQUEST_DELAY_MAX, MAX_RETRIES
+from .fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
 from .stock_markets import market_of, normalize_code
 
 
@@ -158,6 +159,14 @@ class MorganScraper:
             return published
         finally:
             wb.close()
+
+    @staticmethod
+    def _is_zero(raw: Any) -> bool:
+        """欄位是明確的數值 0 才算；空白、文字與 NaN 都不算。"""
+        try:
+            return Decimal(str(raw)) == 0
+        except InvalidOperation:
+            return False
 
     @staticmethod
     def _parse_valuation_date(raw: Any) -> str:
@@ -304,6 +313,15 @@ class MorganScraper:
             if isinstance(ticker, float) and ticker.is_integer():
                 ticker = int(ticker)
             stock_code = normalize_code(ticker)
+            if not stock_code and self._is_zero(row.get('Market Value Base')):
+                # 尚未掛牌的配股權利：沒有任何代號、市值為 0，官方股票分頁也不列（2026-12-04
+                # 智邦 RTS 33 股）。只略過這一列；股票全集仍由下方的股票分頁核對把關。
+                logger.warning(
+                    f"Morgan: skipping PCF row {line} for {etf_code}: equity without ticker and "
+                    f"with zero market value ({str(row.get('Constituent Description') or '').strip()}, "
+                    f"{row.get('Shares or PAR Amount')} shares)"
+                )
+                continue
             if market_of(stock_code) is None:
                 logger.error(f"Morgan: invalid equity ticker in PCF row {line} for {etf_code}")
                 return []
@@ -342,8 +360,25 @@ class MorganScraper:
                 for holding in holdings:
                     holding['weight'] = float(published[holding['stock_code']])
 
+        attach_fund_net_assets(holdings, f"Morgan {etf_code}", lambda: self._parse_fund_net_assets(fund_row))
         logger.info(
             f"Morgan: parsed {len(holdings)} holdings for {etf_code} on {actual_date} "
             f"(source_dated={source_dated})"
         )
         return holdings
+
+    @staticmethod
+    def _parse_fund_net_assets(fund_row: Dict[str, Any]):
+        """
+        基金規模：PCF 第 2 列（Record Type='H'）的 `Estimated NAV`，就是基金淨資產（元），
+        與持股同一份 PCF、同一個 NAV Date。用同一列的 `Outstanding Shares` 與
+        `Estimated NAV per Share` 自我檢查（兩者缺一就不檢查）。
+
+        Returns:
+            基金淨資產價值（元）；表頭沒有 Estimated NAV 時回 None
+        """
+        return checked_net_assets(
+            parse_amount(fund_row.get('Estimated NAV')),
+            parse_amount(fund_row.get('Outstanding Shares')),
+            parse_amount(fund_row.get('Estimated NAV per Share')),
+        )

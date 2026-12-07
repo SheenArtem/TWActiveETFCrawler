@@ -33,6 +33,8 @@ from .config import (
     REQUEST_DELAY_MIN,
     REQUEST_DELAY_MAX
 )
+from .fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
+from .stock_markets import market_of, normalize_code
 
 
 # 群益證券投信 ETF 基金代碼對照表
@@ -112,8 +114,8 @@ class CapitalScraper:
 
         holdings = []
         for s in stocks:
-            stock_code = str(s.get('stocNo') or '').strip()
-            if not (stock_code.isdigit() and len(stock_code) == 4):
+            stock_code = normalize_code(s.get('stocNo'))
+            if market_of(stock_code) is None:
                 continue
             try:
                 shares = int(float(s.get('share') or 0))
@@ -135,6 +137,20 @@ class CapitalScraper:
             })
 
         return holdings, actual_date, source_dated
+
+    @staticmethod
+    def _parse_fund_net_assets(payload: Dict[str, Any]) -> Optional[float]:
+        """
+        基金規模：buyback API 的 `data.pcf.nav`（基金淨資產價值，元），與持股同一份 PCF、基準日同為 date2。
+        用同一層的 `totUnit`（已發行單位數）與 `pUnit`（單位淨值；`pUnitFormat` 只到整數不能用）自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；回應沒有 pcf.nav 時回 None
+        """
+        pcf = ((payload or {}).get('data') or {}).get('pcf') or {}
+        return checked_net_assets(
+            parse_amount(pcf.get('nav')), parse_amount(pcf.get('totUnit')), parse_amount(pcf.get('pUnit'))
+        )
     
     def _random_delay(self):
         """隨機延遲，避免被封鎖"""
@@ -288,11 +304,11 @@ class CapitalScraper:
             # 解析每一行
             for idx, row in df.iterrows():
                 try:
-                    stock_code = str(row[code_col]).strip()
+                    stock_code = normalize_code(row[code_col])
                     stock_name = str(row[name_col]).strip()
                     
-                    # 驗證股票代號（應該是4位數字）
-                    if not (stock_code.isdigit() and len(stock_code) == 4):
+                    # 只收股票代號（判定在 src/stock_markets.py，不以「4 位數字」為準）
+                    if market_of(stock_code) is None:
                         logger.debug(f"Skipping invalid stock code: {stock_code}")
                         continue
                     
@@ -351,6 +367,8 @@ class CapitalScraper:
                 payload, etf_code, date
             )
             if holdings:
+                attach_fund_net_assets(holdings, f"Capital {etf_code}",
+                                       lambda: self._parse_fund_net_assets(payload))
                 logger.info(
                     f"Capital: parsed {len(holdings)} holdings for {etf_code} via buyback API "
                     f"(data date: {actual_date}, source_dated={source_dated})"

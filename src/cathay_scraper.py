@@ -11,8 +11,14 @@
 - **已知風險（唯一仍依賴寫入層重複防護的來源）**：對「已到當日交易日但尚未產出當日持股」
   的查詢會靜默回傳前一交易日的持股，且回應中無任何日期欄位可辨識。因此不可標記
   `source_dated`，必須由 `Database._reject_duplicate_snapshots` 攔截未更新的重複快照。
+
+基金規模：持股 API 沒有基金淨資產價值，另呼叫同一家的 `GetETFAssets`（同樣的 FundCode／SearchDate，
+不需要瀏覽器）。它回 `preDate`（基金資產的基準日）與 `fundNav`（基金淨資產，元），等於持股日期
+（請求日期）才採用。2026-12-04 實測：SearchDate=12/03 回 preDate 12/03、12/04 回 12/04、
+未來日 12/07 靜默回 12/04、週六 12/05 回 success=false。
 """
 import random
+import re
 import time
 from typing import List, Dict, Any, Optional
 
@@ -22,6 +28,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .config import REQUEST_DELAY_MIN, REQUEST_DELAY_MAX, MAX_RETRIES
+from .fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
 
 
 # 國泰投信 ETF 代碼對照表
@@ -34,6 +41,7 @@ CATHAY_ETF_CODES = {
 
 API_BASE = 'https://cwapi.cathaysite.com.tw'
 STOCKLIST_ENDPOINT = '/api/ETF/GetETFDetailStockList'
+ASSETS_ENDPOINT = '/api/ETF/GetETFAssets'  # 基金資產（基金規模用）
 
 
 class CathayScraper:
@@ -138,5 +146,43 @@ class CathayScraper:
                 'date': date,
             })
 
+        attach_fund_net_assets(holdings, f"Cathay {etf_code}",
+                               lambda: self._fetch_fund_net_assets(fund_code, date))
         logger.info(f"Cathay: parsed {len(holdings)} holdings for {etf_code} on {date}")
         return holdings
+
+    def _fetch_fund_net_assets(self, fund_code: str, date: str) -> Optional[float]:
+        """基金規模：以同樣的 FundCode／SearchDate 呼叫 GetETFAssets，取 preDate＝date 的基金淨資產。"""
+        url = f"{API_BASE}{ASSETS_ENDPOINT}?FundCode={fund_code}&SearchDate={date}"
+        self._random_delay()
+        r = self.session.get(url, headers=self._headers(), timeout=30, verify=False)
+        r.raise_for_status()
+        return self._parse_fund_net_assets(r.json(), date)
+
+    @staticmethod
+    def _parse_fund_net_assets(payload: Dict[str, Any], data_date: str) -> Optional[float]:
+        """
+        GetETFAssets 回應 `result.fundNav`（基金淨資產，元，例如 "30,258,846,206"）。
+
+        `result.preDate`（YYYY/MM/DD）是這組數字的基準日，必須等於持股日期 data_date，
+        否則丟 ValueError（不採用）：未來日或當日未更新時它會靜默回較早的基準日。
+        用同層的 `fundOutstandingShares` 與 `fundPerNav` 自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；回應沒有 result 或 fundNav 時回 None
+        """
+        result = (payload or {}).get('result')
+        if not isinstance(result, dict):
+            return None
+        net_assets = parse_amount(result.get('fundNav'))
+        if net_assets is None:
+            return None
+        m = re.fullmatch(r'(20\d{2})[/\-](\d{1,2})[/\-](\d{1,2})', str(result.get('preDate') or '').strip())
+        base_date = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}" if m else None
+        if base_date != data_date:
+            raise ValueError(f"GetETFAssets preDate {result.get('preDate')!r} differs from holdings date {data_date}")
+        return checked_net_assets(
+            net_assets,
+            parse_amount(result.get('fundOutstandingShares')),
+            parse_amount(result.get('fundPerNav')),
+        )

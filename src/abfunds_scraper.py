@@ -15,12 +15,18 @@ xlsx 下載端點 (從官網 clientlib JS 反推)：
 - 「代碼」欄從 ISIN（TW0002330008）變成台股代號（2330），兩種都要收。
 - 伺服器產檔約 22 秒才回應，逾時不能設太短。
 
+基金規模：持股 xlsx 只有各資產的市值與權重，沒有「基金淨資產價值」，所以另外下載同一個端點的
+申購買回清單 xlsx（`xls?type=pcf-data&date=<公告日>&prec=2`，公告日＝PCF 適用日＝持股基準日的下一個交易日，
+不帶 date 回 404）。檔內「基金淨資產價值 (YYYY/MM/DD)」自己標了基準日，等於持股資料日期才採用。
+2026-12-04 實測 date=2026-12-07 的檔案標 (2026/12/04)、date=2026-12-04 的標 (2026/12/03)。
+
 注意 (與 src/allianz_scraper.py 的「安聯 Allianz」不同公司)：本檔為「聯博 AllianceBernstein」。
 """
 import io
 import re
 import random
 import time
+from datetime import date as date_type
 from typing import List, Dict, Any, Optional, Tuple
 
 import openpyxl
@@ -31,7 +37,9 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from .config import REQUEST_DELAY_MIN, REQUEST_DELAY_MAX, MAX_RETRIES
+from .fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
 from .stock_markets import TW_MARKET, market_of, normalize_code
+from .trading_calendar import next_trading_day
 
 
 # 聯博投信 ETF 與其 shareClassId 對照表
@@ -42,6 +50,11 @@ AB_ETF_CODES = {
 XLS_URL_TEMPLATE = (
     'https://webapi.alliancebernstein.com/v2/funds/tw/zh-tw/investor/'
     '{share_class_id}/xls?type=holdings&prec=2'
+)
+# 申購買回清單 xlsx（基金規模用）：date 是公告日（PCF 適用日），檔內標示的基準日是前一個交易日
+PCF_XLS_URL_TEMPLATE = (
+    'https://webapi.alliancebernstein.com/v2/funds/tw/zh-tw/investor/'
+    '{share_class_id}/xls?type=pcf-data&date={announcement}&prec=2'
 )
 PCF_PAGE_TEMPLATE = 'https://www.abfunds.com.tw/zh-tw/etfs/pcf.{share_class_id}.html'
 
@@ -143,6 +156,61 @@ class ABFundsScraper:
         m = re.search(r'(\d{4}-\d{2}-\d{2})', cd)
         return (m.group(1), True) if m else (fallback, False)
 
+    def _download_pcf_xls(self, share_class_id: str, announcement: str) -> bytes:
+        """下載某公告日（PCF 適用日，YYYY-MM-DD）的申購買回清單 xlsx；失敗丟例外，由呼叫端記 WARNING。"""
+        url = PCF_XLS_URL_TEMPLATE.format(share_class_id=share_class_id, announcement=announcement)
+        logger.info(f"Downloading AB PCF xlsx for fund net assets: {url}")
+        self._random_delay()
+        r = self.session.get(url, headers=self._headers(share_class_id), timeout=60, verify=False)
+        r.raise_for_status()
+        if not r.content or r.content[:2] != b'PK':
+            raise ValueError(f"PCF response is not a valid xlsx (magic={r.content[:4]!r})")
+        return r.content
+
+    def _fetch_fund_net_assets(self, share_class_id: str, data_date: str) -> Optional[float]:
+        """基金規模：下載持股資料日期下一個交易日公告的申購買回清單，取其中基準日＝data_date 的基金淨資產價值。"""
+        announcement = next_trading_day(date_type.fromisoformat(data_date)).isoformat()
+        content = self._download_pcf_xls(share_class_id, announcement)
+        return self._parse_fund_net_assets(content, data_date) if content else None
+
+    @staticmethod
+    def _parse_fund_net_assets(content: bytes, data_date: str) -> Optional[float]:
+        """
+        申購買回清單 xlsx 的「基金淨資產價值 (YYYY/MM/DD)」右邊第一個非空儲存格（「新台幣 3,612,663,824」）。
+
+        括號內的基準日必須等於持股資料日期 data_date，不同就丟 ValueError（不採用）。
+        用同一份的「已發行受益權單位總數 (日期)」與「每受益權單位淨資產價值(元) (日期)」自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；檔內沒有這個欄位時回 None
+        """
+        wb = openpyxl.load_workbook(io.BytesIO(content), data_only=True, read_only=True)
+        try:
+            rows = list(wb[wb.sheetnames[0]].iter_rows(values_only=True))
+        finally:
+            wb.close()
+
+        dated = r'\s*\((20\d{2})/(\d{1,2})/(\d{1,2})\)'
+
+        def field(label: str):
+            for r in rows:
+                cells = list(r)
+                for i, cell in enumerate(cells):
+                    m = re.fullmatch(label + dated, str(cell).strip()) if cell is not None else None
+                    if m:
+                        value = next((c for c in cells[i + 1:] if c is not None and str(c).strip()), None)
+                        return f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}", parse_amount(value)
+            return None, None
+
+        base_date, net_assets = field('基金淨資產價值')
+        if base_date is None:
+            return None
+        if base_date != data_date:
+            raise ValueError(f"PCF base date {base_date} differs from holdings date {data_date}")
+        _, units = field('已發行受益權單位總數')
+        _, nav = field(r'每受益權單位淨資產價值\(元\)')
+        return checked_net_assets(net_assets, units, nav)
+
     def get_etf_holdings(self, etf_code: str, date: str) -> List[Dict[str, Any]]:
         """從 holdings xlsx 解析持股清單。
 
@@ -206,5 +274,7 @@ class ABFundsScraper:
                 'source_dated': source_dated,
             })
 
+        attach_fund_net_assets(holdings, f"AB {etf_code}",
+                               lambda: self._fetch_fund_net_assets(share_class_id, actual_date))
         logger.info(f"AB: parsed {len(holdings)} holdings for {etf_code} on {actual_date}")
         return holdings

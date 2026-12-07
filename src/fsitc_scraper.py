@@ -16,14 +16,23 @@
 回應尾端有三列不是持股的彙總列，A 欄是「現金/存款」「股票」「其他+負債」
 （B/C 欄是金額、占比與排序值），要用 market_of() 跳過。2026-11-27 以前沒有過濾，
 這三列被當成持股寫進 DB，權重合計因此長期落在 101–117%。
+
+基金規模：Get_hd 的持股沒有基金淨資產價值，所以用同樣的參數再呼叫同一支 WebAPI 的
+Get_BuySellA（申購買回清單上半部，A 欄標籤、B 欄值）。它的 sdate 是 PCF 適用日、不是基準日；
+基準日寫在「YYYY-MM-DD 每基數…」標籤裡，等於持股的 sdate 才採用。2026-12-04 實測查 12/04：
+Get_hd 的 sdate 是 12/03，Get_BuySellA 標「2026-12-03 每基數實際申購總價金(元)」，兩者一致。
 """
+import json
+import re
 import requests
 import pandas as pd
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 from loguru import logger
+from src.config import MAX_RETRIES
 from src.utils import get_user_agent
-from src.stock_markets import market_of
+from src.stock_markets import market_of, normalize_code
+from src.fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
 import time
 import random
 
@@ -32,6 +41,8 @@ class FSITCScraper:
     
     BASE_URL = "https://www.fsitc.com.tw"
     API_URL = "https://www.fsitc.com.tw/WebAPI.aspx/Get_hd"
+    # 申購買回清單的基金資產欄位（基金淨資產價值、單位數、單位淨值），基金規模用
+    BUYSELL_API_URL = "https://www.fsitc.com.tw/WebAPI.aspx/Get_BuySellA"
     
     # 基金代碼映射 (ETF Code -> Fund ID)
     # 查法：官網首頁的 FundDetail.aspx?ID=<n> 的 n 即為此處 fund_id，
@@ -125,6 +136,8 @@ class FSITCScraper:
                     # 已經是 dict/list
                     holdings, actual_date = self._parse_json_data(result, date, etf_code)
 
+                attach_fund_net_assets(holdings, f"FSITC {etf_code}",
+                                       lambda: self._fetch_fund_net_assets(fund_id, date, actual_date))
                 logger.info(f"Parsed {len(holdings)} holdings for {etf_code} (actual date: {actual_date})")
                 
             else:
@@ -161,13 +174,13 @@ class FSITCScraper:
                         # span[2]: 權重
                         # span[3]: 股數
                         
-                        code = spans[0].text.strip()
+                        code = normalize_code(spans[0].text)
                         name = spans[1].text.strip()
                         weight_str = spans[2].text.strip().replace('%', '')
                         shares_str = spans[3].text.strip().replace(',', '')
                         
-                        # 簡單驗證
-                        if code.isdigit() and len(code) == 4:
+                        # 只收股票代號（判定在 src/stock_markets.py）
+                        if market_of(code) is not None:
                             holdings.append({
                                 'etf_code': etf_code,
                                 'stock_code': code,
@@ -250,6 +263,61 @@ class FSITCScraper:
                 logger.warning(f"Error parsing JSON item: {e}")
                 
         return holdings, actual_date  # 返回holdings和實際使用的日期
+
+    def _fetch_fund_net_assets(self, fund_id: str, request_date: str, data_date: str) -> Optional[float]:
+        """
+        基金規模：用與 Get_hd 相同的參數呼叫 Get_BuySellA，取基準日＝data_date 的基金淨資產價值。
+
+        連線中斷或逾時重試 MAX_RETRIES 次（這個 session 沒有掛重試；這一次沒拿到，當天的規模就缺一筆）。
+        """
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                response = self.session.post(
+                    self.BUYSELL_API_URL, json={"pStrFundID": fund_id, "pStrDate": request_date},
+                    timeout=10, verify=False,
+                )
+                break
+            except (requests.ConnectionError, requests.Timeout):
+                if attempt == MAX_RETRIES:
+                    raise
+                time.sleep(attempt + 1)
+        response.raise_for_status()
+        result = response.json().get('d')
+        items = json.loads(result) if isinstance(result, str) else result
+        return self._parse_fund_net_assets(items, data_date)
+
+    @staticmethod
+    def _parse_fund_net_assets(items: Any, data_date: str) -> Optional[float]:
+        """
+        Get_BuySellA 回應（[{sdate, A: 標籤, B: 值}, ...]）的「基金淨資產價值(元)」，例如「TWD 3,121,660,399」。
+
+        項目的 sdate 是 PCF 適用日，不能當基準日；基準日取「YYYY-MM-DD 每基數…」標籤上的日期，
+        必須唯一且等於持股資料日期 data_date，否則丟 ValueError（不採用）。
+        用「已發行受益權單位總數…」與「每受益權單位淨資產價值(元)…」自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；回應沒有這個欄位時回 None
+        """
+        fields = {str(i.get('A') or '').strip(): i.get('B') for i in items or [] if isinstance(i, dict)}
+
+        def starting(prefix: str):
+            return next((value for label, value in fields.items() if label.startswith(prefix)), None)
+
+        net_assets = parse_amount(starting('基金淨資產價值(元)'))
+        if net_assets is None:
+            return None
+        base_dates = set()
+        for label in fields:
+            m = re.match(r'(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\s*每基數', label)
+            if m:
+                base_dates.add(f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}")
+        if base_dates != {data_date}:
+            raise ValueError(f"PCF base dates {sorted(base_dates)} differ from holdings date {data_date}")
+        return checked_net_assets(
+            net_assets,
+            parse_amount(starting('已發行受益權單位總數')),
+            parse_amount(starting('每受益權單位淨資產價值(元)')),
+        )
 
     def get_all_mappings(self) -> Dict[str, str]:
         """獲取所有支持的 ETF 代碼映射"""

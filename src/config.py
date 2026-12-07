@@ -15,8 +15,8 @@ BASE_DIR = Path(__file__).parent.parent
 DB_PATH = os.getenv("DB_PATH", "data/etf_holdings.db")
 DB_FULL_PATH = BASE_DIR / DB_PATH
 
-# 資料保留設定
-DATA_RETENTION_DAYS = int(os.getenv("DATA_RETENTION_DAYS", "365"))
+# 持股資料永久保留（2026-12-04 決定）：這裡不設保留天數，每日班次也不清理。完整歷史在開發機的封存檔，
+# repo 資料庫的保留範圍與清理由 scripts/archive_holdings.py 負責（見 .ai/guides/data-archive.md）。
 
 # 爬蟲設定
 REQUEST_DELAY_MIN = float(os.getenv("REQUEST_DELAY_MIN", "1.0"))

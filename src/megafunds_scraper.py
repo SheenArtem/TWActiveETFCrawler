@@ -26,6 +26,8 @@ import urllib3
 from bs4 import BeautifulSoup
 from loguru import logger
 
+from src.fund_net_assets import amount_after, attach_fund_net_assets, checked_net_assets
+from src.stock_markets import market_of, normalize_code
 from src.trading_calendar import next_trading_day
 from src.utils import get_user_agent
 
@@ -77,6 +79,7 @@ class MegaFundsScraper:
 
             actual_date, source_dated = self._extract_data_date(soup, date)
             holdings = self._parse_html_table(soup, actual_date, etf_code, source_dated)
+            attach_fund_net_assets(holdings, f"Mega {etf_code}", lambda: self._parse_fund_net_assets(soup))
             logger.info(
                 f"Parsed {len(holdings)} holdings for {etf_code} (data date: {actual_date})"
             )
@@ -117,7 +120,8 @@ class MegaFundsScraper:
                 f"(source_dated={source_dated}), expected {data_date}; nothing returned for {etf_code}"
             )
             return []
-        return self._parse_html_table(soup, actual_date, etf_code, True)
+        holdings = self._parse_html_table(soup, actual_date, etf_code, True)
+        return attach_fund_net_assets(holdings, f"Mega {etf_code}", lambda: self._parse_fund_net_assets(soup))
 
     def _fetch_fund_page(self, etf_code: str, fund_id: str, qdt: str = '') -> Optional[BeautifulSoup]:
         """GET 取 VIEWSTATE，再 POST 切換到指定基金
@@ -206,6 +210,25 @@ class MegaFundsScraper:
             logger.info(f"Mega data date from page: {actual} (requested {fallback})")
         return actual, True
 
+    @staticmethod
+    def _parse_fund_net_assets(soup: BeautifulSoup):
+        """
+        基金規模：申購買回清單公告的「基金淨資產價值(元) TWD$ …」。標籤本身不帶日期，
+        屬於同一份清單的基準日（「日期＋每基數」那個日期，也就是持股的資料日期）；
+        2026-12-04 實測 12/07 適用的那份是 12/04 的淨資產（與持股反推值比 1.0003）。
+        頁尾免責聲明也有「本基金淨資產價值」字樣，所以錨點要含「(元)」。
+        用同一份的已發行受益權單位總數與每受益權單位淨資產價值(元) 自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；頁面沒有這個欄位時回 None
+        """
+        text = soup.get_text(' ', strip=True)
+        return checked_net_assets(
+            amount_after(text, r'基金淨資產價值\(元\)'),
+            amount_after(text, r'已發行受益權單位總數'),
+            amount_after(text, r'每受益權單位淨資產價值\(元\)'),
+        )
+
     def _parse_html_table(
         self, soup: BeautifulSoup, date: str, etf_code: str, source_dated: bool = False
     ) -> List[Dict[str, Any]]:
@@ -229,13 +252,13 @@ class MegaFundsScraper:
                 if len(cols) < 4:
                     continue
                 try:
-                    code = cols[0].get_text(strip=True)
+                    code = normalize_code(cols[0].get_text(strip=True))
                     name = cols[1].get_text(strip=True)
                     shares_text = cols[2].get_text(strip=True).replace(',', '')
                     weight_text = cols[3].get_text(strip=True).replace('%', '').replace(',', '')
 
-                    # 只收 4 碼數字的台股代號，順便排除表頭、合計列與空列
-                    if not (code.isdigit() and len(code) == 4):
+                    # 只收股票代號（判定在 src/stock_markets.py），順便排除表頭、合計列與空列
+                    if market_of(code) is None:
                         continue
 
                     holdings.append({

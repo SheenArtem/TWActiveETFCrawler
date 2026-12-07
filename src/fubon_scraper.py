@@ -5,6 +5,7 @@ from bs4 import BeautifulSoup
 from typing import List, Dict, Any, Tuple
 from loguru import logger
 from src.utils import get_user_agent
+from src.fund_net_assets import amount_after, attach_fund_net_assets, checked_net_assets
 import urllib3
 
 
@@ -48,6 +49,7 @@ class FubonScraper:
                 soup = BeautifulSoup(response.text, 'html.parser')
                 actual_date, source_dated = self._extract_data_date(soup, date)
                 holdings = self._parse_html_table(soup, actual_date, etf_code, source_dated)
+                attach_fund_net_assets(holdings, f"Fubon {etf_code}", lambda: self._parse_fund_net_assets(soup))
                 logger.info(f"Parsed {len(holdings)} holdings for {etf_code} (data date: {actual_date})")
             else:
                 logger.error(f"Fubon: Failed to fetch {etf_code}: HTTP {response.status_code}")
@@ -90,6 +92,22 @@ class FubonScraper:
         if actual != fallback:
             logger.info(f"Fubon data date from page: {actual} (requested {fallback})")
         return actual, True
+
+    @staticmethod
+    def _parse_fund_net_assets(soup: BeautifulSoup):
+        """
+        基金規模：「資料日期：YYYY/MM/DD」下方的「基金淨資產(新台幣) …」，與持股同一個資料日期。
+        用同區塊的基金在外流通單位數(單位) 與基金每單位淨值(新台幣) 自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；頁面沒有這個欄位時回 None
+        """
+        text = soup.get_text(' ', strip=True)
+        return checked_net_assets(
+            amount_after(text, r'基金淨資產\(新台幣\)'),
+            amount_after(text, r'基金在外流通單位數\(單位\)'),
+            amount_after(text, r'基金每單位淨值\(新台幣\)'),
+        )
 
     def _parse_html_table(
         self, soup: BeautifulSoup, date: str, etf_code: str, source_dated: bool = False

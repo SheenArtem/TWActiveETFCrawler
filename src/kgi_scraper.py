@@ -28,6 +28,8 @@ import urllib3
 from bs4 import BeautifulSoup
 from loguru import logger
 
+from src.fund_net_assets import amount_after, attach_fund_net_assets, checked_net_assets
+from src.stock_markets import market_of, normalize_code
 from src.utils import get_user_agent
 
 
@@ -93,6 +95,7 @@ class KGIScraper:
             soup = BeautifulSoup(response.text, 'html.parser')
             actual_date, source_dated = self._extract_data_date(soup, date)
             holdings = self._parse_html_table(soup, actual_date, etf_code, source_dated)
+            attach_fund_net_assets(holdings, f"KGI {etf_code}", lambda: self._parse_fund_net_assets(soup))
             logger.info(
                 f"Parsed {len(holdings)} holdings for {etf_code} (data date: {actual_date})"
             )
@@ -139,6 +142,22 @@ class KGIScraper:
             logger.info(f"KGI data date from page: {actual} (requested {fallback})")
         return actual, True
 
+    @staticmethod
+    def _parse_fund_net_assets(soup: BeautifulSoup):
+        """
+        基金規模：partial view 內文的「基金淨資產價值(元) TWD$…」。與「(基準日)每受益權單位淨資產價值」
+        在同一份清單，基準日就是持股的資料日期。用同一份的已發行受益權單位總數與單位淨值自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；內文沒有這個欄位時回 None
+        """
+        text = soup.get_text(' ', strip=True)
+        return checked_net_assets(
+            amount_after(text, r'基金淨資產價值\(元\)'),
+            amount_after(text, r'已發行受益權單位總數'),
+            amount_after(text, r'每受益權單位淨資產價值\(元\)'),
+        )
+
     def _parse_html_table(
         self, soup: BeautifulSoup, date: str, etf_code: str, source_dated: bool = False
     ) -> List[Dict[str, Any]]:
@@ -166,13 +185,13 @@ class KGIScraper:
                 if len(cols) < 4:
                     continue
                 try:
-                    code = cols[0].get_text(strip=True)
+                    code = normalize_code(cols[0].get_text(strip=True))
                     name = cols[1].get_text(strip=True)
                     shares_text = cols[2].get_text(strip=True).replace(',', '')
                     weight_text = cols[3].get_text(strip=True).replace('%', '').replace(',', '')
 
-                    # 只收 4 碼數字的台股代號，順便排除合計列與空列
-                    if not (code.isdigit() and len(code) == 4):
+                    # 只收股票代號（判定在 src/stock_markets.py），順便排除合計列與空列
+                    if market_of(code) is None:
                         continue
 
                     holdings.append({

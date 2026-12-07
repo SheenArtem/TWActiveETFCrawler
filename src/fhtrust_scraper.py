@@ -16,6 +16,7 @@ from .config import (
     REQUEST_DELAY_MIN,
     REQUEST_DELAY_MAX
 )
+from .fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
 from .stock_markets import market_of, normalize_code
 
 
@@ -252,6 +253,9 @@ class FHTrustScraper:
                     logger.debug(f"Error parsing row {idx}: {e}")
                     continue
 
+            attach_fund_net_assets(holdings, f"FHTrust {etf_code}",
+                                   lambda: self._parse_fund_net_assets(raw_df))
+
             logger.info(
                 f"Parsed {len(holdings)} holdings from Excel on {actual_date} "
                 f"(source_dated={source_dated})"
@@ -262,6 +266,25 @@ class FHTrustScraper:
             logger.exception(e)
 
         return holdings
+
+    @staticmethod
+    def _parse_fund_net_assets(raw_df: pd.DataFrame) -> Optional[float]:
+        """
+        基金規模：Excel 表頭區「基金資產淨值」下一列的金額（元），與持股同一個檔案、同一個「日期:」。
+        用同區「基金在外流通單位數」與「基金每單位淨值」（同樣是標籤的下一列）自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；表頭區沒有這個標籤時回 None
+        """
+        rows = [[v for v in r.tolist() if pd.notna(v) and str(v).strip() != ''] for _, r in raw_df.iterrows()]
+
+        def below(label: str) -> Optional[float]:
+            for i, values in enumerate(rows[:-1]):
+                if values and str(values[0]).strip() == label:
+                    return parse_amount(rows[i + 1][0]) if rows[i + 1] else None
+            return None
+
+        return checked_net_assets(below('基金資產淨值'), below('基金在外流通單位數'), below('基金每單位淨值'))
 
     def get_etf_holdings(
         self,

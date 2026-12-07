@@ -7,6 +7,8 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
 from loguru import logger
 from src.utils import get_user_agent
+from src.stock_markets import market_of, normalize_code
+from src.fund_net_assets import amount_after, attach_fund_net_assets, checked_net_assets
 import time
 import random
 
@@ -59,6 +61,22 @@ class TSITScraper:
             logger.info(f"TSIT data date from page: {actual} (requested {fallback})")
         return actual, True
 
+    @staticmethod
+    def _parse_fund_net_assets(soup: BeautifulSoup):
+        """
+        基金規模：PCF 頁面的「基金淨資產價值(元) TWD …」，與「日期＋每基數」同一份清單、同一個基準日。
+        用同一份的已發行受益權單位總數與每受益權單位淨資產價值自我檢查。
+
+        Returns:
+            基金淨資產價值（元）；頁面沒有這個欄位時回 None
+        """
+        text = soup.get_text(' ', strip=True)
+        return checked_net_assets(
+            amount_after(text, r'基金淨資產價值\(元\)'),
+            amount_after(text, r'已發行受益權單位總數'),
+            amount_after(text, r'每受益權單位淨資產價值\(元\)'),
+        )
+
     def get_etf_holdings(self, etf_code: str, date: str) -> List[Dict[str, Any]]:
         """
         獲取 ETF 持股明細
@@ -91,6 +109,7 @@ class TSITScraper:
                 actual_date, source_dated = self._extract_data_date(soup, date)
 
                 holdings = self._parse_html_table(soup, actual_date, etf_code, source_dated)
+                attach_fund_net_assets(holdings, f"TSIT {etf_code}", lambda: self._parse_fund_net_assets(soup))
                 logger.info(f"Parsed {len(holdings)} holdings for {etf_code} (data date: {actual_date})")
 
             else:
@@ -131,9 +150,10 @@ class TSITScraper:
                 cols = row.find_all('td')
                 if len(cols) >= 4:
                     try:
-                        # 0: 代號 (可能包含 TT)
-                        code_text = cols[0].text.strip()
-                        code = code_text.split(' ')[0] # 去除 ' TT'
+                        # 0: 代號。Bloomberg 的台灣市場後綴「 TT」去掉；其他市場後綴照抄保留
+                        code = normalize_code(cols[0].text)
+                        if code.endswith(' TT'):
+                            code = code[:-3]
                         
                         # 1: 名稱
                         name = cols[1].text.strip()
@@ -150,8 +170,8 @@ class TSITScraper:
                         if not code or "合計" in name:
                             continue
                             
-                        # 簡單驗證代碼格式 (4碼數字)
-                        if code.isdigit() and len(code) == 4:
+                        # 只收股票代號（判定在 src/stock_markets.py，不以「4 位數字」為準）
+                        if market_of(code) is not None:
                             holdings.append({
                                 'etf_code': etf_code,  # 添加 etf_code
                                 'stock_code': code,
