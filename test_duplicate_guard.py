@@ -19,10 +19,19 @@ scraper 會把前一交易日的內容寫成當日。防護應在寫入層擋下
 9. 摩根 PCF `NAV Date`、野村 API `NavDate`、復華 Excel 表頭 `日期:` 的來源日期解析與非 xlsx 防呆
 10. 2026-11 靜默停更的來源：聯博 xlsx 改版（表頭「權重(%)」、代碼欄改台股代號）、
     第一金 API 尾端的彙總列不是持股、中信持股頁的網域
-11. 來源停更警報（scripts/check_stale_sources.py）：落後交易日數的算法與班次是否失敗
+11. 來源停更警報（scripts/check_stale_sources.py）：落後交易日數的算法與班次是否失敗；
+    基金規模沒跟上持股時同樣要失敗
 12. 沒有新資料的 ETF 在報表列入 stale_etfs，保留持股日期及落後交易日數。
 13. 只重生指定 ETF 的歷史報表（scripts/pinned_reports.py）：其他 ETF 固定在發布當時的資料日期
 14. 本機回補兆豐（scripts/backfill_megafunds.py）：歷史查詢的日期換算、只補缺的交易日、補完重生報表
+15. scraper 的列篩選以 market_of() 判定股票代號：非 4 位數的台股代號與海外代號照收，
+    表頭、合計、期貨與選擇權列排除
+16. 除權調整的判定跨 ETF：事後補進另一家投信的 ETF 重生時，其他 ETF 的列改判為除權調整、照常寫回；
+    真正的數量差異仍擋下（判定規則本身的正反例在 tests/test_share_adjustments.py）
+17. 晚到的資料回頭重判：固定晚一天的來源（第一金）進來之後，不指定 ETF 的重生就會改判；每日班次的
+    --rejudge 只處理最新一份之前的 N 份、不讓班次失敗；索引的除權調整事件（研究頁比較兩期用）跟著同步
+18. 來源資料庫清理過（scripts/archive_holdings.py，較早的持股移到本機封存檔）：釘住的資料日期早於保留範圍的
+    報表跳過並指向封存檔，其餘照常重生（封存與清理本身的測試在 tests/test_archive_holdings.py）
 
 跑法：
     python test_duplicate_guard.py
@@ -194,7 +203,7 @@ def check_batch2_parsers():
                             {"stocNo": "ABC", "stocName": "非股票列", "share": 1, "weight": 1},
                         ]}}
     rows_out, d, sd = CapitalScraper._parse_api_response(payload, "00982A", "2026-08-06")
-    check("群益：用 pcf.date2 而非 date1，且過濾非 4 碼代號",
+    check("群益：用 pcf.date2 而非 date1，且過濾不是股票代號的列",
           d == "2026-08-05" and sd is True and len(rows_out) == 1
           and rows_out[0]["shares"] == 1794000 and rows_out[0]["source_dated"] is True)
     no_date = {"data": {"pcf": {"date1": "2026-08-06"},
@@ -535,6 +544,7 @@ def check_stalled_source_fixes():
         def ab_parse(rows_data):
             scraper = ABFundsScraper()
             scraper._download_xls = lambda etf_code, share_class_id: FakeXlsResponse(xlsx_bytes(rows_data))
+            scraper._download_pcf_xls = lambda share_class_id, announcement: b""  # 基金規模的申購買回清單：不連網
             return scraper.get_etf_holdings("00404A", "2026-11-27")
 
         # 2026-11-26 實際檔案的結構（節錄）：上方的基金資產摘要也有「權重(%)」欄，不可誤認成股票表
@@ -609,6 +619,127 @@ def check_stalled_source_fixes():
     else:
         check("中信：持股頁走 .com.tw（.com 的頁面跨網域呼叫 API 會被擋）",
               CTBCScraper.BASE_URL == "https://www.ctbcinvestments.com.tw", CTBCScraper.BASE_URL)
+
+
+def check_scraper_code_filters():
+    """
+    scraper 篩選持股列以 src/stock_markets.py 的 market_of() 為準，不以「4 位數字」為準。
+
+    2026-12-04 以前安聯、群益、中信、凱基、兆豐、永豐、台新與第一金的 HTML 備援只收 4 位數字：
+    ETF（00631L）、特別股（2881A）、六碼代號（910322）會被靜默丟掉；台新還會把海外代號截成
+    數字部分，撞上真實台股代號。表頭、合計、空白，以及期貨（TX）、選擇權（C）列仍要排除。
+    """
+    import openpyxl
+    from bs4 import BeautifulSoup
+    from src.allianz_scraper import AllianzScraper
+    from src.capital_scraper import CapitalScraper
+    from src.ctbc_scraper import CTBCScraper
+    from src.fsitc_scraper import FSITCScraper
+    from src.kgi_scraper import KGIScraper
+    from src.megafunds_scraper import MegaFundsScraper
+    from src.sinopac_scraper import SinoPacScraper
+    from src.tsit_scraper import TSITScraper
+
+    keep = ["2330", "00631L", "2881A", "910322", "6981 JP"]
+    codes = ["2330", "00631L", "合計", "", "TX", "2881A", "910322", "6981 JP", "C", "股票代號"]
+
+    def table(head, cell_codes, attrs="", cell="td"):
+        body = "".join(f"<tr><td>{c}</td><td>名稱</td><td>1,000</td><td>0.10%</td></tr>" for c in cell_codes)
+        header = "".join(f"<{cell}>{h}</{cell}>" for h in head)
+        return BeautifulSoup(f"<table {attrs}><tr>{header}</tr>{body}</table>", "html.parser")
+
+    def kept(holdings):
+        return [h["stock_code"] for h in holdings]
+
+    def same(name, holdings, want=keep):
+        check(name, kept(holdings) == want, f"{kept(holdings)}")
+
+    same("凱基：非 4 位數的台股代號與海外代號照收，合計、期貨、選擇權列排除",
+         KGIScraper()._parse_html_table(
+             table(["股票代號", "股票名稱", "股數", "權重(%)"], codes, cell="th"), "2026-12-04", "00407A", True))
+    same("兆豐：同上",
+         MegaFundsScraper()._parse_html_table(
+             table(["股票代號", "股票名稱", "股數", "持股權重"], codes, 'class="table-stock"'),
+             "2026-12-04", "00996A", True))
+    same("永豐：同上",
+         SinoPacScraper()._parse_html_table(
+             table(["證券代碼", "證券名稱", "股數", "佔基金淨資產之權重(%)"], codes, cell="th"),
+             "2026-12-04", "00410A", True))
+    same("台新：Bloomberg 的台灣後綴「 TT」去掉，其他市場後綴保留",
+         TSITScraper()._parse_html_table(
+             table(["代號", "名稱", "股數", "權重"],
+                   ["2330 TT", "00631L TT", "合計", "", "2881A", "910322  TT", "6981 JP", "TX"], cell="th"),
+             "2026-12-04", "00987A", True))
+    same("第一金：HTML 備援路徑",
+         FSITCScraper()._parse_html_table(
+             "<ul>" + "".join(f"<li><span>{c}</span><span>名稱</span><span>0.10%</span><span>1,000</span></li>"
+                              for c in codes) + "</ul>", "2026-12-04", "00994A"))
+
+    payload = {"data": {"pcf": {"date2": "2026-12-04"},
+                        "stocks": [{"stocNo": c, "stocName": "名稱", "share": 1000.0, "weight": 0.1}
+                                   for c in codes + [None]]}}
+    same("群益：buyback API", CapitalScraper._parse_api_response(payload, "00982A", "2026-12-04")[0])
+
+    tmp = Path(tempfile.mkdtemp())
+
+    def workbook(name, sheet_rows, title=None):
+        book = openpyxl.Workbook()
+        sheet = book.active
+        if title:
+            sheet.title = title
+        for row in sheet_rows:
+            sheet.append(row)
+        book.save(tmp / name)
+        book.close()
+        return tmp / name
+
+    same("群益：Excel 備援",
+         CapitalScraper().parse_excel_file(
+             workbook("capital.xlsx", [["股票代號", "股票名稱", "持股權重(%)", "股數"]]
+                      + [[c or None, "名稱", "0.10%", "1,000"] for c in codes], title="股票"),
+             "00982A", "2026-12-04"))
+
+    stock_head = ["序號", "股票代碼", "中文名稱", "英文名稱", "股數", "權重(%)"]
+    # 2026-12-04 的 00406A：股票段之後接期貨、選擇權段，這兩段在「股票代碼」那一欄分別是 TX 與 C
+    mixed = workbook("ctbc.xlsx", [["資料日期", "2026/12/04"], stock_head]
+                     + [[i, int(c) if c.isdigit() else c, "名稱", "NAME", "1,000", "0.10"]
+                        for i, c in enumerate(keep, 1)]
+                     + [["序號", "期貨代碼", "期貨名稱", "口數", "契約月份", "權重(%)"],
+                        [1, "TX", "臺股期貨", "5,330.00", 202612, "23.16"],
+                        ["TXV", "C", "臺指選擇權第二週週五到期契約", "-5,700.00", 202612, "-3.17"]])
+    same("中信：Excel 的期貨、選擇權段不混進持股", CTBCScraper()._parse_excel(mixed, "2026-12-04"))
+    floats = workbook("ctbc_float.xlsx", [["資料日期", "2026/12/04"], stock_head]
+                      + [[i, c, "名稱", "NAME", "1,000", "0.10"] for i, c in enumerate([2330, None, 910322], 1)])
+    same("中信：代號欄被讀成浮點數（2330.0）時還原成代號",
+         CTBCScraper()._parse_excel(floats, "2026-12-04"), ["2330", "910322"])
+
+    class Node:
+        """Playwright 物件的最小替身：inner_text() 與 locator(selector).all()。"""
+
+        def __init__(self, text="", **children):
+            self.text, self.children, self.found = text, children, []
+
+        def inner_text(self):
+            return self.text
+
+        def locator(self, selector):
+            listing = Node()
+            listing.found = self.children.get(selector, [])
+            return listing
+
+        def all(self):
+            return self.found
+
+    def dom_row(cells):
+        return Node("\t".join(cells), td=[Node(c) for c in cells])
+
+    page = Node(table=[Node(tr=[dom_row(["序號", "股票代號", "股票名稱", "股數", "權重(%)"])] + [
+        dom_row([str(i), f" {c} ", "名稱", "1,000", "0.10%"]) for i, c in enumerate(codes, 1)])])
+    same("安聯：DOM 表格", AllianzScraper()._extract_holdings_from_page(page, "2026-12-04", True))
+    same("中信：表格備援路徑",
+         CTBCScraper()._extract_from_table(
+             [dom_row(stock_head)] + [dom_row([str(i), c, "名稱", "NAME", "1,000", "0.10%"])
+                                      for i, c in enumerate(codes, 1)], "2026-12-04"))
 
 
 def report_stock_cells(fund, caption_prefix):
@@ -1317,6 +1448,277 @@ def check_pinned_regeneration():
           f"{skipped[0]['status']} / {created[0]['status']} {created[0]['problems']} changes={changed(made) if made else None}")
 
 
+def check_pinned_adjustment_relabel():
+    """
+    除權調整的判定跨 ETF（.ai/guides/share-adjustments.md）：發布當時只有一家投信的 ETF 有那一天的資料，
+    規則不成立；事後補進另一家投信的 ETF、以指定那一檔的方式重生，沒指定的 ETF 的列改判為除權調整。
+    只差在判定時記成 note、報表照常寫回（否則開發機每天的兆豐回補會在這種日子失敗）；
+    真正的數量差異仍要擋下。判定規則本身的正反例在 tests/test_share_adjustments.py。
+    """
+    from src.report_manager import ReportManager
+
+    pinned = load_script("pinned_reports")
+    work = Path(tempfile.mkdtemp())
+    db_path, docs, reports = work / "t.db", work / "docs", work / "reports"
+    db = Database(str(db_path))
+    codes = ["00981A", "00996A"]
+    db.insert_etf_list([{"etf_code": "00981A", "etf_name": "名稱00981A", "issuer": "EZMoney"},
+                        {"etf_code": "00996A", "etf_name": "名稱00996A", "issuer": "MegaFunds"}])
+    mgr = ReportManager(db, reports, docs)
+    # 元大金配股 ×1.04：00981A 的增減有零股（1,234,567 -> 1,283,950），另外真的買了 1 張台積電
+    db.insert_holdings(rows_sd("00981A", "2026-11-26", [("2885", 1234567, 2.0), ("2330", 45000, 6.2)]))
+    db.insert_holdings(rows_sd("00981A", "2026-11-27", [("2885", 1283950, 2.0), ("2330", 46000, 6.3)]))
+    db.insert_holdings(rows_sd("00996A", "2026-11-26", [("2885", 500000, 3.0)]))
+    for date in ("2026-11-26", "2026-11-27"):
+        mgr.generate_all_reports(mgr.analyzer.detect_changes_batch(codes, date), date, append_txt=False)
+    entry = next(e for e in read_report(docs, "2026-11-27")["detailed_changes"] if e["etf_code"] == "00981A")
+    check("發布當時（前提）：11-27 只有 00981A 有資料，元大金列成增持",
+          sorted(row["stock_code"] for row in entry["modified"]) == ["2330", "2885"] and "adjusted" not in entry,
+          f"{entry}")
+
+    db.insert_holdings(rows_sd("00996A", "2026-11-27", [("2885", 520000, 3.0)]))   # 開發機晚一點補進兆豐
+    paths = dict(db_path=db_path, docs_dir=docs, reports_dir=reports)
+    original = (docs / "data_2026-11-27.json").read_text(encoding="utf-8")
+    tampered = json.loads(original)
+    next(row for e in tampered["detailed_changes"] if e["etf_code"] == "00981A"
+         for row in e["modified"] if row["stock_code"] == "2885")["new_lots"] += 1
+    (docs / "data_2026-11-27.json").write_text(json.dumps(tampered, ensure_ascii=False, indent=2), encoding="utf-8")
+    saved = {p: p.read_bytes() for p in sorted(docs.glob("*")) + sorted(reports.glob("*"))}
+    blocked = pinned.regenerate(["2026-11-27"], ["00996A"], **paths)
+    check("發布版的本期數量對不起來（不只是判定改變）-> 照舊 failed、點名 00981A、檔案一個都沒動",
+          [r["status"] for r in blocked] == ["failed"] and any("00981A" in p for p in blocked[0]["problems"])
+          and all(p.read_bytes() == content for p, content in saved.items()),
+          f"{[(r['status'], r['problems'], r['notes']) for r in blocked]}")
+
+    (docs / "data_2026-11-27.json").write_text(original, encoding="utf-8")
+    outcome = pinned.regenerate(["2026-11-27"], ["00996A"], **paths)
+    after = read_report(docs, "2026-11-27")
+    details = {e["etf_code"]: e for e in after["detailed_changes"]}
+    check("補進另一家投信後重生：00981A 的元大金改判除權調整、記成 note，報表寫回而不是 failed",
+          [r["status"] for r in outcome] == ["written"]
+          and any(n.startswith("00981A: 除權調整的判定因其他 ETF 的資料而改變") for n in outcome[0]["notes"])
+          and [row["stock_code"] for row in details["00981A"]["modified"]] == ["2330"]
+          and [(row["stock_code"], row["ratio"]) for row in details["00981A"]["adjusted"]] == [("2885", 1.04)]
+          and [row["stock_code"] for row in details["00996A"]["adjusted"]] == ["2885"]
+          and after["summary"] == {"total_etfs": 1, "total_changes": 1},
+          f"{[(r['status'], r['problems'], r['notes']) for r in outcome]} summary={after['summary']}")
+    again = pinned.regenerate(["2026-11-27"], ["00996A"], **paths, write=False)
+    check("再重生一次：與寫回的版本逐位元組相同",
+          [(r["status"], r["identical_bytes"]) for r in again] == [("unchanged", True)],
+          f"{[(r['status'], r['identical_bytes'], r['notes']) for r in again]}")
+
+
+def late_adjustment_scenario():
+    """
+    除權調整的判定跨 ETF，而第一金（00994A）的當日持股固定晚一天才進 DB：照時間順序發布 11-26～12-01 四份報表，
+    每份發布之後才補進 00994A 那一天的持股。
+
+    - 00981A（統一）每天都有當日資料；00994A（第一金）每份報表的資料日期都是前一個交易日。
+    - 元大金 11-30、富邦金 12-01 各配股 ×1.04，兩檔都持有。發布那兩天的報表時 DB 還沒有 00994A 同一天的持股，
+      00981A 那兩列發布成增持；00994A 的元大金到 12-01 的報表（資料日 11-30）兩家都看得到，標成除權調整。
+
+    回傳 (db, db_path, docs, reports)。結束時 DB 已經有 00994A 的 12-01，11-30 與 12-01 的報表各有一列待改判。
+    """
+    from src.report_manager import ReportManager
+
+    work = Path(tempfile.mkdtemp())
+    db_path, docs, reports = work / "t.db", work / "docs", work / "reports"
+    db = Database(str(db_path))
+    codes = ["00981A", "00994A"]
+    db.insert_etf_list([{"etf_code": "00981A", "etf_name": "名稱00981A", "issuer": "EZMoney"},
+                        {"etf_code": "00994A", "etf_name": "名稱00994A", "issuer": "FSITC"}])
+    mgr = ReportManager(db, reports, docs)
+    ezmoney = {"2026-11-26": [("2885", 1234567, 2.0), ("2881", 800000, 1.5), ("2330", 45000, 6.2)],
+               "2026-11-27": [("2885", 1234567, 2.0), ("2881", 800000, 1.5), ("2330", 46000, 6.3)],
+               "2026-11-30": [("2885", 1283950, 2.0), ("2881", 800000, 1.5), ("2330", 46000, 6.3)],
+               "2026-12-01": [("2885", 1283950, 2.0), ("2881", 832000, 1.5), ("2330", 46000, 6.3)]}
+    unchanged = [("2885", 500000, 3.0), ("2881", 123456, 1.0)]
+    fsitc = {"2026-11-26": unchanged, "2026-11-27": unchanged,
+             "2026-11-30": [("2885", 520000, 3.0), ("2881", 123456, 1.0)],
+             "2026-12-01": [("2885", 520000, 3.0), ("2881", 128394, 1.0)]}
+    db.insert_holdings(rows_sd("00994A", "2026-11-25", unchanged))
+    for date in ezmoney:
+        db.insert_holdings(rows_sd("00981A", date, ezmoney[date]))
+        mgr.generate_all_reports(mgr.analyzer.detect_changes_batch(codes, date), date, append_txt=False)
+        db.insert_holdings(rows_sd("00994A", date, fsitc[date]))   # 報表發布之後，第一金那一天的持股才到
+    return db, db_path, docs, reports
+
+
+def check_pinned_late_adjustment():
+    """
+    固定晚一天的來源（第一金）在別檔的報表發布時還沒有同日持股，唯一的另一家投信是它時，當天的除權調整標不出來。
+    重生時判定以來源 DB 的現況為準：資料進來之後，不指定任何 ETF 的重生就把那一列改判、照常寫回，
+    各檔的資料日期仍固定在發布當時；寫回後的對照（write=False，--control 的呼叫）逐位元組相同。
+    """
+    pinned = load_script("pinned_reports")
+    db, db_path, docs, reports = late_adjustment_scenario()
+    paths = dict(db_path=db_path, docs_dir=docs, reports_dir=reports)
+    dates = ["2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01"]
+
+    def details(date):
+        return {e["etf_code"]: e for e in read_report(docs, date)["detailed_changes"]}
+
+    def data_dates(date):
+        return {e["etf_code"]: e["data_date"] for e in read_report(docs, date)["etf_holdings"]}
+
+    published_late, published_latest = details("2026-11-30"), details("2026-12-01")
+    check("發布當時（前提）：11-30 的 00981A 元大金列成增持；12-01 報表裡 00994A 的元大金（資料日 11-30）才標成除權調整",
+          [row["stock_code"] for row in published_late["00981A"]["modified"]] == ["2885"]
+          and "adjusted" not in published_late["00981A"]
+          and [row["stock_code"] for row in published_latest["00994A"].get("adjusted", [])] == ["2885"]
+          and [row["stock_code"] for row in published_latest["00981A"]["modified"]] == ["2881"]
+          and data_dates("2026-12-01") == {"00981A": "2026-12-01", "00994A": "2026-11-30"},
+          f"11-30={published_late} 12-01={published_latest}")
+
+    control = pinned.regenerate(dates, **paths, write=False)
+    check("對照：00994A 的同日持股進來之後，11-30、12-01 只差在 00981A 的判定（各一行 note），其他兩份不變",
+          [r["status"] for r in control] == ["unchanged", "unchanged", "verified", "verified"]
+          and all(len(r["notes"]) == 1 and r["notes"][0].startswith("00981A: 除權調整的判定因其他 ETF 的資料而改變")
+                  for r in control[2:])
+          and not any(r["problems"] for r in control),
+          f"{[(r['date'], r['status'], r['notes'], r['problems']) for r in control]}")
+
+    outcome = pinned.regenerate(dates, **paths)
+    late, latest = details("2026-11-30"), details("2026-12-01")
+    check("不指定 ETF 重生：兩列改判除權調整並寫回，資料日期仍固定在發布當時",
+          [r["status"] for r in outcome] == ["unchanged", "unchanged", "written", "written"]
+          and [(row["stock_code"], row["ratio"]) for row in late["00981A"].get("adjusted", [])] == [("2885", 1.04)]
+          and late["00981A"]["modified"] == []
+          and [(row["stock_code"], row["ratio"]) for row in latest["00981A"].get("adjusted", [])] == [("2881", 1.04)]
+          and data_dates("2026-11-30") == {"00981A": "2026-11-30", "00994A": "2026-11-27"}
+          and data_dates("2026-12-01") == {"00981A": "2026-12-01", "00994A": "2026-11-30"},
+          f"{[(r['date'], r['status'], r['problems']) for r in outcome]}")
+    again = pinned.regenerate(dates, **paths, write=False)
+    check("寫回後再對照：四份都 unchanged、逐位元組相同",
+          [(r["status"], r["identical_bytes"]) for r in again] == [("unchanged", True)] * 4,
+          f"{[(r['date'], r['status'], r['identical_bytes'], r['notes']) for r in again]}")
+
+    # 索引的除權調整事件（研究頁比較兩期用）：重生寫回時一起換成現況的判定
+    index_path = docs / "reports_index.json"
+
+    def events():
+        return {row["date"]: row.get("adjustments") for row in json.loads(index_path.read_text(encoding="utf-8"))}
+
+    family_ratio = 1.0400002592   # 判定用的比例取原股數最大那一檔：1,283,950 / 1,234,567，索引留 12 位小數
+    expected = {"2026-11-26": None, "2026-11-27": None,
+                "2026-11-30": [{"etf": "00981A", "date": "2026-11-30", "stock": "2885", "ratio": family_ratio}],
+                "2026-12-01": [{"etf": "00981A", "date": "2026-12-01", "stock": "2881", "ratio": 1.04},
+                               {"etf": "00994A", "date": "2026-11-30", "stock": "2885", "ratio": family_ratio}]}
+    check("索引的除權調整事件：日期是各檔的持股資料日（12-01 的報表裡 00994A 是 11-30），沒有事件的報表不帶這個欄位",
+          events() == expected, f"{events()}")
+
+    # 這個欄位上線前發布的索引沒有事件：報表本身不必重寫，只補索引
+    bare = [{k: v for k, v in row.items() if k != "adjustments"}
+            for row in json.loads(index_path.read_text(encoding="utf-8"))]
+    index_path.write_text(json.dumps(bare, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+    saved = {p: p.read_bytes() for p in sorted(docs.glob("*")) + sorted(reports.glob("*"))}
+    dry = pinned.regenerate(dates, **paths, write=False)
+    untouched = all(p.read_bytes() == content for p, content in saved.items())
+    synced = pinned.regenerate(dates, **paths)
+    rewritten = sorted(p.name for p, content in saved.items() if p.read_bytes() != content)
+    check("索引缺事件、報表沒變：四份都 unchanged，試跑只提示、不動檔案；寫回時只改索引，事件補回來",
+          untouched
+          and [(r["status"], r["identical_bytes"], len(r["notes"])) for r in dry]
+          == [("unchanged", True, 0)] * 2 + [("unchanged", True, 1)] * 2
+          and all("寫回時會更新" in r["notes"][0] for r in dry[2:])
+          and [(r["status"], len(r["notes"])) for r in synced] == [("unchanged", 0)] * 2 + [("unchanged", 1)] * 2
+          and all("已更新" in r["notes"][0] for r in synced[2:])
+          and rewritten == ["reports_index.json"] and events() == expected,
+          f"dry={[(r['date'], r['status'], r['notes']) for r in dry]} "
+          f"synced={[(r['date'], r['status'], r['notes']) for r in synced]} rewritten={rewritten} {events()}")
+
+
+def check_rejudge_recent():
+    """
+    scripts/pinned_reports.py 的 rejudge_recent()（每日班次的 --rejudge）：最新一份之前的 N 份全部固定、以 DB 現況
+    重判除權調整。最新一份是班次剛用現況產生的，不動；只差在判定的寫回；有其他差異的（那一份釘住的資料在
+    發布後被改過）不寫回、記成 failed，函式照常回傳，其他份照樣處理。
+    """
+    pinned = load_script("pinned_reports")
+    db, db_path, docs, reports = late_adjustment_scenario()
+    paths = dict(db_path=db_path, docs_dir=docs, reports_dir=reports)
+    pending = pinned.regenerate(["2026-12-01"], **paths, write=False)
+    check("前提：最新一份（12-01）也有一列待改判",
+          [r["status"] for r in pending] == ["verified"], f"{[(r['status'], r['notes']) for r in pending]}")
+
+    # 11-27 那一份釘住的資料在發布後被改過：不是除權調整造成的差異
+    con = db.get_connection()
+    con.execute("update holdings set weight=weight+1 where etf_code='00981A' and date='2026-11-27' "
+                "and stock_code='2330'")
+    con.commit()
+    con.close()
+    saved = {p: p.read_bytes() for p in sorted(docs.glob("*")) + sorted(reports.glob("*"))}
+
+    dry = pinned.rejudge_recent(2, **paths, write=False)
+    check("試跑：只處理最新一份之前的 2 份（11-27 failed、11-30 通過核對），檔案一個都沒動",
+          [(r["date"], r["status"]) for r in dry] == [("2026-11-27", "failed"), ("2026-11-30", "verified")]
+          and all(p.read_bytes() == content for p, content in saved.items()),
+          f"{[(r['date'], r['status'], r['problems']) for r in dry]}")
+
+    outcome = pinned.rejudge_recent(2, **paths)
+    rewritten = sorted(p.name for p, content in saved.items() if p.read_bytes() != content)
+    late = {e["etf_code"]: e for e in read_report(docs, "2026-11-30")["detailed_changes"]}
+    check("寫回：11-30 的元大金改判除權調整；11-27 failed、點名 00981A、不寫回，函式照常回傳；"
+          "最新的 12-01 與更早的 11-26 不動",
+          [(r["date"], r["status"]) for r in outcome] == [("2026-11-27", "failed"), ("2026-11-30", "written")]
+          and any("00981A" in p for p in outcome[0]["problems"])
+          and rewritten == ["changes_2026-11-30.md", "changes_2026-11-30.txt", "data_2026-11-30.json",
+                            "report_2026-11-30.html", "reports_index.json"]
+          and [(row["stock_code"], row["ratio"]) for row in late["00981A"].get("adjusted", [])] == [("2885", 1.04)],
+          f"{[(r['date'], r['status'], r['problems']) for r in outcome]} rewritten={rewritten}")
+
+    available = pinned.rejudge_recent(10, **paths, write=False)
+    nothing = pinned.rejudge_recent(3, db_path=db_path, docs_dir=Path(tempfile.mkdtemp()), reports_dir=reports)
+    check("已發布的報表不足 N 份時處理現有的（最新一份除外）；沒有可處理的回空清單",
+          [r["date"] for r in available] == ["2026-11-26", "2026-11-27", "2026-11-30"] and nothing == [],
+          f"{[r['date'] for r in available]} / {nothing}")
+
+
+def check_pinned_pruned_source():
+    """
+    repo 的資料庫只保留最近一段（scripts/archive_holdings.py）：清理後留下 archive_state.pruned_before，界線前每檔
+    只剩最後一份快照當比較基準。釘住的資料日期全部不早於界線的報表照常重生；有一檔更早的（它的比較基準已經移到
+    本機封存檔）要跳過並說明，不可以拿殘缺的資料重生出少了變動的報表。
+    """
+    import contextlib
+    import io
+
+    pinned = load_script("pinned_reports")
+    db, db_path, docs, reports = late_adjustment_scenario()
+    paths = dict(db_path=db_path, docs_dir=docs, reports_dir=reports)
+    dates = ["2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01"]
+    pinned.regenerate(dates, **paths)   # 晚到的判定先寫回，後面比的才只有清理這件事
+    check("沒清理過的資料庫：沒有界線", pinned.pruned_before(db_path) is None)
+
+    # 清到 2026-11-27：界線前每檔留最後一份（兩檔都是 11-26），00994A 的 11-25 移走
+    con = db.get_connection()
+    con.execute("create table archive_state (key text primary key, value text)")
+    con.execute("insert into archive_state values ('pruned_before', '2026-11-27')")
+    con.execute("delete from holdings where date < '2026-11-27' and date < (select max(h.date) from holdings h "
+                "where h.etf_code = holdings.etf_code and h.date < '2026-11-27')")
+    con.commit()
+    left = con.execute("select etf_code, date from holdings where date < '2026-11-27' "
+                       "group by etf_code, date order by 1").fetchall()
+    con.close()
+    saved = {p: p.read_bytes() for p in sorted(docs.glob("*")) + sorted(reports.glob("*"))}
+    outcome = pinned.regenerate(dates, **paths, keep_going=True)
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        outside = pinned.print_outside(outcome)
+    check("清理過的資料庫：11-26、11-27 的報表釘著界線前的資料日期（00994A 的 11-25、11-26），跳過並指向封存檔；"
+          "11-30、12-01 釘住的都不早於界線，基準快照還在，重生結果與發布版逐位元組相同；檔案都沒動",
+          left == [("00981A", "2026-11-26"), ("00994A", "2026-11-26")]
+          and pinned.pruned_before(db_path) == "2026-11-27"
+          and [(r["date"], r["status"], bool(r.get("outside_db")), r["identical_bytes"]) for r in outcome]
+          == [("2026-11-26", "skipped", True, None), ("2026-11-27", "skipped", True, None),
+              ("2026-11-30", "unchanged", False, True), ("2026-12-01", "unchanged", False, True)]
+          and all("--db" in r["notes"][0] for r in outcome[:2])
+          and outside == 2 and "--db" in printed.getvalue()
+          and all(p.read_bytes() == content for p, content in saved.items()),
+          f"left={left} {[(r['date'], r['status'], r.get('outside_db'), r['identical_bytes'], r['notes'], r['problems']) for r in outcome]} "
+          f"outside={outside}")
+
+
 def check_megafunds_local_backfill():
     """
     本機回補兆豐（scripts/backfill_megafunds.py）與它用到的歷史查詢、交易日換算。
@@ -1605,10 +2007,13 @@ def check_stale_source_alert():
     2026-11 中信、聯博、兆豐各停更 2～5 週，期間每個班次都是 success。這裡用同樣的形狀重現：
     一檔停在 11-03、一檔停在 10-22，其他照常，確認會被點名；固定落後一天的來源、當天漏一次的來源、
     週末與休市日都不可誤報。
+
+    基金規模用同一個門檻另外看：持股照常更新、規模連續多個持股資料日沒有跟上的 ETF 也要點名。
     """
     import contextlib
     import importlib.util
     import io
+    import sqlite3
     from datetime import date
 
     path = Path(__file__).parent / "scripts" / "check_stale_sources.py"
@@ -1661,6 +2066,48 @@ def check_stale_source_alert():
     db2.insert_holdings(rows_sd("00902A", "2026-11-25", DAY1))
     code, lines = run_quiet(db2_path, set())
     check("全部正常（含固定落後一天的來源）-> 回傳 0", code == 0, f"code={code}")
+
+    # 基金規模：持股照常更新、規模停在舊的日期（某家的規模欄位解析壞掉）也要點名
+    def with_size(etf, day):
+        sized = rows_sd(etf, day, DAY1)
+        for row in sized:
+            row["fund_net_assets"] = 5e9
+        return sized
+
+    check("資料庫還沒有任何規模（功能上線前）-> 不檢查規模",
+          checker.find_stale_fund_sizes(db_path, 3) == [], f"{checker.find_stale_fund_sizes(db_path, 3)}")
+
+    days = ["2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26"]
+    db3, db3_path = fresh_db()
+    db3.insert_etf_list([{"etf_code": code_, "etf_name": code_, "issuer": ""}
+                         for code_ in ("00911A", "00912A", "00913A", "00914A", "00915A")])
+    for index, day in enumerate(days):
+        db3.insert_holdings(with_size("00911A", day))                                                 # 每天都有規模
+        db3.insert_holdings(with_size("00912A", day) if index < 2 else rows_sd("00912A", day, DAY1))  # 11-23 之後沒有
+        db3.insert_holdings(with_size("00913A", day) if index < 3 else rows_sd("00913A", day, DAY1))  # 只缺兩天
+        db3.insert_holdings(rows_sd("00914A", day, DAY1))                                             # 從來沒有
+    db3.insert_holdings(with_size("00915A", "2026-11-25"))                                            # 固定落後一天
+    sizes = checker.find_stale_fund_sizes(db3_path, 3)
+    check("規模停更清單：從來沒有的排最前（從整張表最早的規模日期起算），其餘依天數；只缺兩天的不列",
+          sizes == [("00914A", None, 5), ("00912A", "2026-11-23", 3)], f"{sizes}")
+    code, lines = run_quiet(db3_path, set())
+    check("持股都正常、只有規模停更 -> 一樣回傳 1，每檔一行 ::error::",
+          code == 1 and sum(1 for line in lines if line.startswith("::error::")) == 2, f"code={code} {lines}")
+    code, lines = run_quiet(db3_path, {"00912A", "00914A"})
+    check("規模停更的 ETF 全列在 STALE_IGNORE -> 回傳 0，但仍印成 ::warning::",
+          code == 0 and sum(1 for line in lines if line.startswith("::warning::")) == 2, f"code={code}")
+
+    legacy = Path(tempfile.mkdtemp()) / "legacy.db"
+    con = sqlite3.connect(str(legacy))
+    con.execute("CREATE TABLE etf_list (etf_code TEXT PRIMARY KEY, etf_name TEXT, issuer TEXT)")
+    con.execute("CREATE TABLE holdings (etf_code TEXT, stock_code TEXT, shares INTEGER, date TEXT)")
+    con.execute("INSERT INTO etf_list (etf_code) VALUES ('00901A')")
+    con.execute("INSERT INTO holdings VALUES ('00901A', '2330', 1000, '2026-11-26')")
+    con.commit()
+    con.close()
+    code, lines = run_quiet(legacy, set())
+    check("沒有 fund_assets 表的舊資料庫 -> 不檢查規模、不出錯",
+          code == 0 and checker.find_stale_fund_sizes(legacy, 3) == [], f"code={code}")
 
 
 def main():
@@ -1784,6 +2231,9 @@ def main():
     print("=== 2026-11 靜默停更的來源（聯博版面／第一金彙總列／中信網域）===")
     check_stalled_source_fixes()
 
+    print("=== scraper 列篩選：以 market_of() 判定股票代號，不以 4 位數字為準 ===")
+    check_scraper_code_filters()
+
     print("=== 海外成分股（00988A）：代號慣例／解析／名稱／單位 ===")
     check_foreign_holdings()
 
@@ -1804,6 +2254,18 @@ def main():
 
     print("=== 重生已發布的報表：只有指定的 ETF 用新資料，其他固定在發布當時的資料日期 ===")
     check_pinned_regeneration()
+
+    print("=== 重生已發布的報表：只差在除權調整的判定時照常寫回，真正的差異仍擋下 ===")
+    check_pinned_adjustment_relabel()
+
+    print("=== 重生已發布的報表：固定晚一天的來源晚到後，不指定 ETF 的重生也改判除權調整 ===")
+    check_pinned_late_adjustment()
+
+    print("=== 每日班次回頭重判（--rejudge）：只處理最新一份之前的 N 份，對不上的不寫回 ===")
+    check_rejudge_recent()
+
+    print("=== 重生已發布的報表：來源資料庫清理過時，早於保留範圍的報表跳過並指向封存檔 ===")
+    check_pinned_pruned_source()
 
     print("=== 本機回補兆豐：歷史查詢日期、只補缺的交易日、補完重生報表 ===")
     check_megafunds_local_backfill()

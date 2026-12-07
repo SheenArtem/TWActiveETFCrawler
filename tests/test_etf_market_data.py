@@ -32,9 +32,8 @@ class ClosingQuotesTest(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.output = Path(work.name) / "etf_market_data.json"
         self.fetcher = ETFMarketDataFetcher(Path(work.name))
-        sizes = {"00981A": {"total_assets": 297500000000, "total_assets_billion": 2975,
-                            "total_assets_date": "2026/12/02"}}
-        self.enterContext(patch.object(self.fetcher, "fetch_yahoo_fund_size", return_value=sizes))
+        # 基金規模由資料庫供應（Database.get_latest_fund_assets 的形狀）
+        self.sizes = {"00981A": {"date": "2026-12-02", "net_assets": 297500000000.0}}
         self.clock = self.enterContext(patch("src.etf_market_data.datetime", wraps=datetime))
         self.clock.now.return_value = datetime(2026, 12, 2, 19, tzinfo=timezone(timedelta(hours=8)))
 
@@ -56,7 +55,7 @@ class ClosingQuotesTest(unittest.TestCase):
 
         codes = ["00981A", "00406A", "00625K", "00499A"]
         with patch("src.etf_market_data.requests.get", side_effect=exchange_response):
-            self.fetcher.save_market_data(codes, {"00499A": "尚無行情"})
+            self.fetcher.save_market_data(codes, {"00499A": "尚無行情"}, self.sizes)
         payload = json.loads(self.output.read_text(encoding="utf-8"))
         self.assertEqual(payload["etf_count"], len(codes))
         rows = {row["etf_code"]: row for row in payload["data"]}
@@ -65,8 +64,12 @@ class ClosingQuotesTest(unittest.TestCase):
                     "high": 24.22, "low": 22.67, "change": -0.58, "change_pct": -2.47,
                     "trade_volume": 423352139, "trade_volume_lots": 423352,
                     "trade_value": 9897819133, "trade_value_billion": 98.98,
-                    "aum_billion": 2975, "aum_date": "2026/12/02"}
+                    "aum": 297500000000, "aum_billion": 2975, "aum_date": "2026/12/02"}
         self.assertEqual({key: actual[key] for key in expected}, expected)
+        # 沒有規模的 ETF 維持 0／空字串；排序仍以規模在前
+        self.assertEqual({key: rows["00406A"][key] for key in ("aum", "aum_billion", "aum_date")},
+                         {"aum": 0, "aum_billion": 0, "aum_date": ""})
+        self.assertEqual(payload["data"][0]["etf_code"], "00981A")
         self.assertIsNone(rows["00406A"]["change"])  # 交易所標記 X（不比價）
         self.assertIsNone(rows["00406A"]["change_pct"])
         self.assertEqual(rows["00625K"]["trade_volume"], 0)

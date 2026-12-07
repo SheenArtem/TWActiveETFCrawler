@@ -79,6 +79,16 @@ class MorganPCFTest(unittest.TestCase):
                 self.assertEqual(self.parse(**pcf, published=self.published(**(sheet | mismatch))), [])
 
     def test_invalid_equity_rejects_whole_snapshot(self):
-        for ticker, shares, value in [(None, 1, 10), ('2454', None, 10), ('2454', 1, None)]:
+        for ticker, shares, value in [(None, 1, 10), ('2454', None, 10), ('2454', 1, None),
+                                      (None, 1, None), ('RTS', 1, 0)]:
             with self.subTest(ticker=ticker, shares=shares, value=value):
                 self.assertEqual(self.parse(extra_rows=[['D', 'Equity', ticker, 'MTK', shares, value]]), [])
+
+    def test_unlisted_rights_without_ticker_or_value_are_left_out(self):
+        # 2026-12-04 智邦配股權利：沒有任何代號、市值 0，官方股票分頁也不列這一列。
+        rights = ['D', 'Equity', None, 'ACCTON TECHNOLOGY CORP RTS (JAN2027)', 33, 0]
+        self.assertEqual([(r['stock_code'], r['weight']) for r in self.parse(extra_rows=[rights])],
+                         [('2330', 20.14)])
+        self.assertEqual([(r['stock_code'], r['weight'])
+                          for r in self.parse(extra_rows=[rights], published=self.published())],
+                         [('2330', 20.13)])
