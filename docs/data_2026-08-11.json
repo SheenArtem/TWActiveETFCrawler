@@ -1,9 +1,9 @@
 {
   "date": "2026-08-11",
-  "update_time": "2026-12-02 19:42:58",
+  "update_time": "2026-12-05 00:29:58",
   "summary": {
     "total_etfs": 16,
-    "total_changes": 100
+    "total_changes": 99
   },
   "change_distribution": [
     {
@@ -34,7 +34,7 @@
     {
       "etf_code": "00408A",
       "etf_name": "主動第一金優股息",
-      "count": 5
+      "count": 4
     },
     {
       "etf_code": "00981A",
@@ -668,7 +668,7 @@
       "etf_code": "00408A",
       "etf_name": "主動第一金優股息",
       "data_date": "2026-08-10",
-      "total_changes": 5,
+      "total_changes": 4,
       "added": [
         {
           "stock_code": "2382",
@@ -692,15 +692,6 @@
       "removed": [],
       "modified": [
         {
-          "stock_code": "5904",
-          "stock_name": "寶雅",
-          "market": "TW",
-          "old_lots": 41.0,
-          "new_lots": 410.0,
-          "diff": 369.0,
-          "direction": "up"
-        },
-        {
           "stock_code": "2303",
           "stock_name": "聯電",
           "market": "TW",
@@ -708,6 +699,16 @@
           "new_lots": 175.0,
           "diff": 45.0,
           "direction": "up"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "5904",
+          "stock_name": "寶雅",
+          "market": "TW",
+          "old_lots": 41.0,
+          "new_lots": 410.0,
+          "ratio": 10.0
         }
       ]
     },

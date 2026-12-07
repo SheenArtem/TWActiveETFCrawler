@@ -1,9 +1,9 @@
 {
   "date": "2026-08-14",
-  "update_time": "2026-12-02 19:42:59",
+  "update_time": "2026-12-05 00:30:00",
   "summary": {
     "total_etfs": 13,
-    "total_changes": 43
+    "total_changes": 42
   },
   "change_distribution": [
     {
@@ -34,7 +34,7 @@
     {
       "etf_code": "00408A",
       "etf_name": "主動第一金優股息",
-      "count": 7
+      "count": 6
     },
     {
       "etf_code": "00982A",
@@ -477,7 +477,7 @@
       "etf_code": "00408A",
       "etf_name": "主動第一金優股息",
       "data_date": "2026-08-13",
-      "total_changes": 7,
+      "total_changes": 6,
       "added": [
         {
           "stock_code": "6187",
@@ -514,15 +514,6 @@
           "direction": "down"
         },
         {
-          "stock_code": "2880",
-          "stock_name": "華南金",
-          "market": "TW",
-          "old_lots": 650.0,
-          "new_lots": 656.5,
-          "diff": 6.5,
-          "direction": "up"
-        },
-        {
           "stock_code": "5876",
           "stock_name": "上海商銀",
           "market": "TW",
@@ -539,6 +530,16 @@
           "new_lots": 100.0,
           "diff": 40.0,
           "direction": "up"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "2880",
+          "stock_name": "華南金",
+          "market": "TW",
+          "old_lots": 650.0,
+          "new_lots": 656.5,
+          "ratio": 1.01
         }
       ]
     },

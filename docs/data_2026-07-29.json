@@ -1,9 +1,9 @@
 {
   "date": "2026-07-29",
-  "update_time": "2026-12-02 19:42:53",
+  "update_time": "2026-12-05 00:29:54",
   "summary": {
-    "total_etfs": 11,
-    "total_changes": 88
+    "total_etfs": 9,
+    "total_changes": 86
   },
   "change_distribution": [
     {
@@ -15,11 +15,6 @@
       "etf_code": "00403A",
       "etf_name": "主動統一升級50",
       "count": 11
-    },
-    {
-      "etf_code": "00404A",
-      "etf_name": "主動聯博動能50",
-      "count": 1
     },
     {
       "etf_code": "00405A",
@@ -35,11 +30,6 @@
       "etf_code": "00982A",
       "etf_name": "主動群益台灣強棒",
       "count": 19
-    },
-    {
-      "etf_code": "00984A",
-      "etf_name": "主動安聯台灣高息",
-      "count": 1
     },
     {
       "etf_code": "00985A",
@@ -255,31 +245,6 @@
       ]
     },
     {
-      "stock_code": "5871",
-      "stock_name": "中租-KY",
-      "market": "TW",
-      "total_adjustments": 2,
-      "net_change": 29.64,
-      "etf_details": [
-        {
-          "etf_code": "00404A",
-          "etf_name": "主動聯博動能50",
-          "adjustment": 10.8,
-          "new_lots": 550.8,
-          "weight": 2.006566,
-          "lots": 550.8
-        },
-        {
-          "etf_code": "00984A",
-          "etf_name": "主動安聯台灣高息",
-          "adjustment": 18.84,
-          "new_lots": 960.84,
-          "weight": 1.25,
-          "lots": 960.84
-        }
-      ]
-    },
-    {
       "stock_code": "6187",
       "stock_name": "萬潤",
       "market": "TW",
@@ -326,6 +291,31 @@
           "new_lots": 1159.0,
           "weight": 1.7,
           "lots": 1159.0
+        }
+      ]
+    },
+    {
+      "stock_code": "6278",
+      "stock_name": "台表科",
+      "market": "TW",
+      "total_adjustments": 2,
+      "net_change": -310.0,
+      "etf_details": [
+        {
+          "etf_code": "00981A",
+          "etf_name": "主動統一台股增長",
+          "adjustment": -362.0,
+          "new_lots": 3972.0,
+          "weight": 0.23,
+          "lots": 3972.0
+        },
+        {
+          "etf_code": "00982A",
+          "etf_name": "主動群益台灣強棒",
+          "adjustment": 52.0,
+          "new_lots": 2311.0,
+          "weight": 0.74,
+          "lots": 2311.0
         }
       ]
     }
@@ -497,18 +487,18 @@
       "etf_code": "00404A",
       "etf_name": "主動聯博動能50",
       "data_date": "2026-07-29",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "5871",
           "stock_name": "中租-KY",
           "market": "TW",
           "old_lots": 540.0,
           "new_lots": 550.8,
-          "diff": 10.8,
-          "direction": "up"
+          "ratio": 1.02
         }
       ]
     },
@@ -809,18 +799,18 @@
       "etf_code": "00984A",
       "etf_name": "主動安聯台灣高息",
       "data_date": "2026-07-29",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "5871",
           "stock_name": "中租-KY",
           "market": "TW",
           "old_lots": 942.0,
           "new_lots": 960.84,
-          "diff": 18.84,
-          "direction": "up"
+          "ratio": 1.02
         }
       ]
     },

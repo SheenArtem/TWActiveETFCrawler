@@ -1,9 +1,9 @@
 {
   "date": "2026-08-05",
-  "update_time": "2026-12-02 19:42:56",
+  "update_time": "2026-12-07 08:42:41",
   "summary": {
     "total_etfs": 14,
-    "total_changes": 136
+    "total_changes": 135
   },
   "change_distribution": [
     {
@@ -39,7 +39,7 @@
     {
       "etf_code": "00984A",
       "etf_name": "主動安聯台灣高息",
-      "count": 13
+      "count": 12
     },
     {
       "etf_code": "00985A",
@@ -829,7 +829,7 @@
       "etf_code": "00984A",
       "etf_name": "主動安聯台灣高息",
       "data_date": "2026-08-05",
-      "total_changes": 13,
+      "total_changes": 12,
       "added": [
         {
           "stock_code": "2351",
@@ -861,15 +861,6 @@
           "new_lots": 32.0,
           "diff": -1.0,
           "direction": "down"
-        },
-        {
-          "stock_code": "2801",
-          "stock_name": "彰銀",
-          "market": "TW",
-          "old_lots": 6367.0,
-          "new_lots": 6526.18,
-          "diff": 159.18,
-          "direction": "up"
         },
         {
           "stock_code": "2059",
@@ -942,6 +933,16 @@
           "new_lots": 563.0,
           "diff": 249.0,
           "direction": "up"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "2801",
+          "stock_name": "彰銀",
+          "market": "TW",
+          "old_lots": 6367.0,
+          "new_lots": 6526.18,
+          "ratio": 1.025
         }
       ]
     },

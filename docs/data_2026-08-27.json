@@ -1,9 +1,9 @@
 {
   "date": "2026-08-27",
-  "update_time": "2026-12-02 19:43:04",
+  "update_time": "2026-12-05 00:30:04",
   "summary": {
-    "total_etfs": 17,
-    "total_changes": 168
+    "total_etfs": 14,
+    "total_changes": 162
   },
   "change_distribution": [
     {
@@ -29,12 +29,12 @@
     {
       "etf_code": "00406A",
       "etf_name": "主動中信台灣收益",
-      "count": 7
+      "count": 6
     },
     {
       "etf_code": "00407A",
       "etf_name": "主動凱基台灣",
-      "count": 7
+      "count": 6
     },
     {
       "etf_code": "00408A",
@@ -57,24 +57,9 @@
       "count": 31
     },
     {
-      "etf_code": "00984A",
-      "etf_name": "主動安聯台灣高息",
-      "count": 1
-    },
-    {
       "etf_code": "00991A",
       "etf_name": "主動復華未來50",
       "count": 2
-    },
-    {
-      "etf_code": "00992A",
-      "etf_name": "主動群益科技創新",
-      "count": 1
-    },
-    {
-      "etf_code": "00993A",
-      "etf_name": "主動安聯台灣",
-      "count": 1
     },
     {
       "etf_code": "00994A",
@@ -84,7 +69,7 @@
     {
       "etf_code": "00995A",
       "etf_name": "主動中信台灣卓越",
-      "count": 5
+      "count": 4
     },
     {
       "etf_code": "00996A",
@@ -147,63 +132,6 @@
           "new_lots": 319.0,
           "weight": 3.4454,
           "lots": 319.0
-        }
-      ]
-    },
-    {
-      "stock_code": "5289",
-      "stock_name": "宜鼎",
-      "market": "TW",
-      "total_adjustments": 6,
-      "net_change": 7.43,
-      "etf_details": [
-        {
-          "etf_code": "00406A",
-          "etf_name": "主動中信台灣收益",
-          "adjustment": 0.52,
-          "new_lots": 26.52,
-          "weight": 0.14,
-          "lots": 26.517
-        },
-        {
-          "etf_code": "00407A",
-          "etf_name": "主動凱基台灣",
-          "adjustment": 1.29,
-          "new_lots": 66.29,
-          "weight": 0.36,
-          "lots": 66.294
-        },
-        {
-          "etf_code": "00984A",
-          "etf_name": "主動安聯台灣高息",
-          "adjustment": 1.36,
-          "new_lots": 69.36,
-          "weight": 1.02,
-          "lots": 69.355
-        },
-        {
-          "etf_code": "00992A",
-          "etf_name": "主動群益科技創新",
-          "adjustment": 1.95,
-          "new_lots": 99.95,
-          "weight": 0.3404,
-          "lots": 99.952
-        },
-        {
-          "etf_code": "00993A",
-          "etf_name": "主動安聯台灣",
-          "adjustment": 1.87,
-          "new_lots": 95.87,
-          "weight": 1.36,
-          "lots": 95.872
-        },
-        {
-          "etf_code": "00995A",
-          "etf_name": "主動中信台灣卓越",
-          "adjustment": 0.44,
-          "new_lots": 22.44,
-          "weight": 0.69,
-          "lots": 22.438
         }
       ]
     },
@@ -540,6 +468,39 @@
           "new_lots": 115.0,
           "weight": 3.14,
           "lots": 115.0
+        }
+      ]
+    },
+    {
+      "stock_code": "3711",
+      "stock_name": "日月光投控",
+      "market": "TW",
+      "total_adjustments": 3,
+      "net_change": -1013.0,
+      "etf_details": [
+        {
+          "etf_code": "00401A",
+          "etf_name": "主動摩根台灣鑫收",
+          "adjustment": -4.0,
+          "new_lots": 105.0,
+          "weight": 2.02,
+          "lots": 105.0
+        },
+        {
+          "etf_code": "00403A",
+          "etf_name": "主動統一升級50",
+          "adjustment": -1000.0,
+          "new_lots": 7000.0,
+          "weight": 2.52,
+          "lots": 7000.0
+        },
+        {
+          "etf_code": "00982A",
+          "etf_name": "主動群益台灣強棒",
+          "adjustment": -9.0,
+          "new_lots": 956.0,
+          "weight": 1.1358,
+          "lots": 956.0
         }
       ]
     }
@@ -1251,7 +1212,7 @@
       "etf_code": "00406A",
       "etf_name": "主動中信台灣收益",
       "data_date": "2026-08-27",
-      "total_changes": 7,
+      "total_changes": 6,
       "added": [],
       "removed": [],
       "modified": [
@@ -1308,15 +1269,16 @@
           "new_lots": 1012.0,
           "diff": 300.0,
           "direction": "up"
-        },
+        }
+      ],
+      "adjusted": [
         {
           "stock_code": "5289",
           "stock_name": "宜鼎",
           "market": "TW",
           "old_lots": 26.0,
           "new_lots": 26.52,
-          "diff": 0.52,
-          "direction": "up"
+          "ratio": 1.019918
         }
       ]
     },
@@ -1324,7 +1286,7 @@
       "etf_code": "00407A",
       "etf_name": "主動凱基台灣",
       "data_date": "2026-08-27",
-      "total_changes": 7,
+      "total_changes": 6,
       "added": [],
       "removed": [],
       "modified": [
@@ -1381,15 +1343,16 @@
           "new_lots": 221.0,
           "diff": 60.0,
           "direction": "up"
-        },
+        }
+      ],
+      "adjusted": [
         {
           "stock_code": "5289",
           "stock_name": "宜鼎",
           "market": "TW",
           "old_lots": 65.0,
           "new_lots": 66.29,
-          "diff": 1.29,
-          "direction": "up"
+          "ratio": 1.019918
         }
       ]
     },
@@ -1923,18 +1886,18 @@
       "etf_code": "00984A",
       "etf_name": "主動安聯台灣高息",
       "data_date": "2026-08-27",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "5289",
           "stock_name": "宜鼎",
           "market": "TW",
           "old_lots": 68.0,
           "new_lots": 69.36,
-          "diff": 1.36,
-          "direction": "up"
+          "ratio": 1.019918
         }
       ]
     },
@@ -1970,18 +1933,18 @@
       "etf_code": "00992A",
       "etf_name": "主動群益科技創新",
       "data_date": "2026-08-27",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "5289",
           "stock_name": "宜鼎",
           "market": "TW",
           "old_lots": 98.0,
           "new_lots": 99.95,
-          "diff": 1.95,
-          "direction": "up"
+          "ratio": 1.019918
         }
       ]
     },
@@ -1989,18 +1952,18 @@
       "etf_code": "00993A",
       "etf_name": "主動安聯台灣",
       "data_date": "2026-08-27",
-      "total_changes": 1,
+      "total_changes": 0,
       "added": [],
       "removed": [],
-      "modified": [
+      "modified": [],
+      "adjusted": [
         {
           "stock_code": "5289",
           "stock_name": "宜鼎",
           "market": "TW",
           "old_lots": 94.0,
           "new_lots": 95.87,
-          "diff": 1.87,
-          "direction": "up"
+          "ratio": 1.019918
         }
       ]
     },
@@ -2090,7 +2053,7 @@
       "etf_code": "00995A",
       "etf_name": "主動中信台灣卓越",
       "data_date": "2026-08-27",
-      "total_changes": 5,
+      "total_changes": 4,
       "added": [],
       "removed": [],
       "modified": [
@@ -2113,15 +2076,6 @@
           "direction": "down"
         },
         {
-          "stock_code": "5289",
-          "stock_name": "宜鼎",
-          "market": "TW",
-          "old_lots": 22.0,
-          "new_lots": 22.44,
-          "diff": 0.44,
-          "direction": "up"
-        },
-        {
           "stock_code": "4958",
           "stock_name": "臻鼎-KY",
           "market": "TW",
@@ -2138,6 +2092,16 @@
           "new_lots": 10.0,
           "diff": -15.0,
           "direction": "down"
+        }
+      ],
+      "adjusted": [
+        {
+          "stock_code": "5289",
+          "stock_name": "宜鼎",
+          "market": "TW",
+          "old_lots": 22.0,
+          "new_lots": 22.44,
+          "ratio": 1.019918
         }
       ]
     },
