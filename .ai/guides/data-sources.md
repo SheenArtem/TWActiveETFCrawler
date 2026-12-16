@@ -34,7 +34,7 @@
 | 安聯 Allianz | `src/allianz_scraper.py` | 解析網頁 DOM | ✅ 頁面標「資料日期 : YYYY/MM/DD」 | 跳過 | 基金介紹頁供每日抓取。官網「申購買回清單」可依 ETF 與公告日期查歷史。資料日取 `CNavDt`，公告日取 `CPcfdate`，並核對 `CSecuritiesCode`，只讀「股票」表。12/02 以兩檔 9/14 的當日留存資料對照，150 筆股數、代號和權重均相符。[安聯歷史查詢](https://etf.allianzgi.com.tw/list-trade) |
 | 野村 Nomura | `src/nomura_scraper.py` | API（SPA 無檔案下載） | ✅ API `FundAsset.NavDate`／股票表 `NavDate` | 跳過 | API 嚴格遵守 `SearchDate`（未發布／非交易日 `Table` 回空），且兩處皆帶 `NavDate`（`YYYY/MM/DD`）；2026-10-27 起改讀 `NavDate` 並標 `source_dated`（缺漏或不一致時退回請求日、維持防護） |
 | 復華 FHTrust | `src/fhtrust_scraper.py` | 下載投資組合 Excel | ✅ Excel 表頭 `日期: YYYY/MM/DD` | 跳過 | URL 帶 `YYYYMMDD` 且嚴格遵守：未發布或非交易日回 12 bytes 純文字 `'查無資料'`（2026-10-27 起檢查 `PK` 檔頭，不存壞檔）；有效檔由第 3 列取 `日期:` 並標 `source_dated`，表頭依 `證券代號` 動態定位。網址裡的日期就是資料日期，查歷史直接換日期 |
-| 國泰 Cathay | `src/cathay_scraper.py` | API | ❌ **無法取得** | 仍防護 | 見下方「國泰 API 無法信任日期」 |
+| 國泰 Cathay | `src/cathay_scraper.py` | API | ❌ **無法取得** | 仍防護 | 見下方「國泰 API 無法信任日期」。2026-12-11 起 API 前面的 Akamai 擋 `requests` 與 curl（403），改用 Playwright 的 request 連線（不開瀏覽器）；同一種連線在 GitHub runner 上仍是 403，每日班次抓不到，**改由開發機的排程每天補**，見下方「國泰：API 被 Akamai 擋」 |
 | 兆豐 Mega | `src/megafunds_scraper.py` | 解析網頁 DOM（WebForms postback） | ✅ 黏在金額欄位文字前：`2026/08/07 每基數實際申購總價金(元)`，以「日期＋每基數」為錨（同台新樣態） | 跳過 | 換基金要帶 `__VIEWSTATE` postback（`fund_id=23`＝00996A），**只能回送頁面實際有的 hidden**；頁面最顯眼的「查詢日期」是 PCF 適用日（下一營業日），絕不可用。`qdt` 填適用日（`YYYY/MM/DD`）可查歷史：`get_holdings_for_data_date()` 查基準日的下一個交易日，頁面標的基準日不符就不收（每日班次的 `get_etf_holdings()` 只取最新一份）。2026-09-21 起前端 Akamai 依來源 IP 擋 GitHub runner（整個網域 403，開發機正常），**改由開發機的排程每天補**，見下方「兆豐：GitHub runner 被 Akamai 依來源 IP 擋」 |
 | 凱基 KGI | `src/kgi_scraper.py` | 解析網頁 DOM（partial view） | ✅ `(2026/08/07)每受益權單位淨資產價值` 括號內即基準日 | 跳過 | 持股表由 `/Fund/RedemptionVC` 回 HTML 片段（`fundID=J024`＝00407A）；hidden `#DataDate` 是適用日，絕不可用 |
 | 永豐 SinoPac | `src/sinopac_scraper.py` | 解析網頁 DOM（SSR） | ✅ 頁面標「資料日期：YYYY/MM/DD」 | 跳過 | 官網**有** xlsx 下載卻不採用，見下方「已知例外：永豐的下載檔案拿不到最新」；`qdate`／`hDate` 是適用日，絕不可用；頁面同時輸出桌機版與手機版表格，只能取桌機版 |
@@ -94,7 +94,7 @@
 | 中信 CTBC | `src/ctbc_scraper.py` | Excel 表頭區 `基金淨資產(台幣)` 右邊 | 同一個下載檔；暫存檔只在 Playwright 區塊內存在，所以在那裡讀。表格備援不帶 |
 | 安聯 Allianz | `src/allianz_scraper.py` | 「資料日期 : YYYY/MM/DD」之後的 `基金淨值資產價值 TWD$…` | 頁面原文多一個「值」字，也接受 `基金淨資產價值`。同一個 DOM 頁面，不用需要 `x-xsrf-token` 的 `GetFundTradeInfo` |
 | 第一金 FSITC | `src/fsitc_scraper.py` | `Get_BuySellA` 的 A 欄 `基金淨資產價值(元)`、B 欄 `TWD …` | **多一個請求**：`Get_hd` 沒有總額，用同樣的參數呼叫同一支 WebAPI 的 `Get_BuySellA`。它的 `sdate` 是適用日；基準日取標籤 `YYYY-MM-DD 每基數…`，要等於持股的 `sdate`。這個 session 沒有掛重試，連線中斷或逾時在函式內重試 `MAX_RETRIES` 次 |
-| 國泰 Cathay | `src/cathay_scraper.py` | `GetETFAssets` 的 `result.fundNav` | **多一個請求**：股票清單 API 沒有總額。`preDate` 要等於持股日期（請求日）才採用；查未來日時它會靜默回較早的 `preDate`，此時不放 |
+| 國泰 Cathay | `src/cathay_scraper.py` | `GetETFAssets` 的 `result.fundNav` | **多一個請求**：股票清單 API 沒有總額。`preDate` 要等於持股日期（請求日）才採用；查還沒發布的日子時它可能靜默回較早的 `preDate`（實測見「國泰：API 被 Akamai 擋」），此時不放 |
 | 統一 EZMoney | `src/ezmoney_scraper.py` | Excel「基金資產」區 `淨資產` 右邊的 `NTD …` | 與持股同一個檔案。API 備援：`pcf` 裡 `PCFCode='NAV'` 的 `Amount`，`TranDate` 要等於持股日 |
 
 ## 00401A 歷史權重的來源與精度
@@ -162,6 +162,71 @@
 也就是說它對「已過去但當日資料未產出」的日期會**靜默回退到前一日**，而回應中沒有任何日期欄位
 可以識破。因此國泰無法改用來源日期，只能靠寫入層防護攔截。
 
+另一支 `GetETFAssets`（基金資產）回的 `preDate` 看得出來源已經發布到哪一天，本機回補用它決定補到哪一天
+（見下一節）。但持股回應本身仍然沒有日期，所以防護照留。
+
+## 國泰：API 被 Akamai 擋
+
+runner 最後一次抓到國泰是 2026-12-10 的主班次。12-11 起每個班次打 `GetETFDetailStockList` 都拿到 403，
+到 12-15 共 6 個班次。403 的內文是 Akamai 的「Access Denied」＋`Reference #18.…`，與兆豐那次相同。
+和兆豐不同的是，開發機用原本的 `requests` 也是 403。
+
+2026-12-16 的對照（runner 是臨時分支的 run `49711914489`，出口 Azure AS8075、加拿大；開發機是台灣 HiNet）：
+
+| 測試（API 的請求都帶 scraper 那四個標頭） | runner | 開發機 |
+| --- | --- | --- |
+| `requests`（原本寫死的 Chrome/120，或新版 Chrome 的 User-Agent） | 403 | 403 |
+| curl（新版 Chrome 的 User-Agent） | 403 | 403 |
+| Playwright 的 request 連線（`playwright.request`，不開瀏覽器）＋Chrome/120 | 403 | 403 |
+| Playwright 的 request 連線＋新版 Chrome 的 User-Agent | 403 | **200**（持股與 `GetETFAssets` 都拿得到） |
+| Headless Chromium 開 `www.cathaysite.com.tw` 首頁 | 403 | 403 |
+
+「新版 Chrome」是各自那台 Playwright 內建 Chromium 的版本：runner 是 160，開發機是 143。
+
+開發機上另外試出來的條件（都是 Playwright 的 request 連線）：
+
+- User-Agent 的版本號：Chrome/120 是 403；125、135、143、150、160 都是 200（121～124 沒試）。
+- 標頭：新版 Chrome 的 User-Agent 再加上 `Accept-Language`，或加上 `Origin`＋`Referer`，就是 200；
+  什麼都不加、或只加 `Accept`，是 403。scraper 四個都帶。
+- `requests` 換過 Chrome 120／131／143、Firefox 與 python 預設的 User-Agent，全部 403。
+
+兩個推論，都沒有再往下查證：
+
+- 同一台開發機、同樣的 User-Agent 與標頭，`requests` 與 curl 是 403、Playwright 的 request 連線是 200，
+  所以 Akamai 應該還看連線本身的特徵。
+- 開發機另裝最新版 Playwright（1.66.0），用 runner 那次的 User-Agent（Chrome/160.0.8195.19）與同樣的標頭也是 200；
+  同一種連線在 runner 上是 403，所以 runner 應該是依來源網路被擋，和兆豐一樣。兩邊的作業系統不同
+  （runner 是 Linux、開發機是 Windows），這一點沒有單獨排除。
+
+**API 對過去日期的行為（2026-12-16 在開發機實測）：**
+
+- `GetETFDetailStockList` 的 `SearchDate` 給過去的交易日，回的是那一天的持股：12-09、12-10 與當天班次存進 DB 的
+  逐列相同（股票、股數、權重），12-11、12-14、12-15 三天的內容各不相同。
+- `GetETFAssets` 對已發布的交易日回 `preDate`＝查詢日。當天還沒發布時（12-16 中午查 12-16）`preDate` 回前一個
+  交易日 12-15，同一時間持股也靜默回 12-15 的內容。查次一交易日 12-17 回 `success=false`，
+  查非交易日（週日 12-13）也拿不到基準日。
+
+### 現行做法：由補兆豐的排程一起補
+
+每日班次照樣會試抓國泰、照樣拿到 403（log 有一行 ERROR，無害）。真正的資料由開發機補：補兆豐的那個排程
+（`scripts/local_megafunds_job.ps1`）在兆豐之後接著跑 `scripts/backfill_cathay.py`。排程、專用 clone、紀錄與警報
+見下一節的表格。`backfill_cathay.py` 的規則：
+
+1. 用 `CathayScraper.get_latest_data_date()`（`GetETFAssets` 的 `preDate`）問來源已經發布到哪一天。問不到，
+   或回的不是「不晚於最近一個交易日的交易日」，就什麼都不寫。
+2. 補 DB 裡 00400A 最後一個資料日期之後、到那一天為止的每個交易日（上限 40 個交易日）。
+3. 逐日查持股，只收帶著基金規模的那幾天：scraper 只有在同一天 `GetETFAssets` 的 `preDate` 等於那一天時才放規模，
+   沒帶就當作來源沒有確認這一天，不補。
+4. 依日期先後寫入。國泰仍然不是來源日期（不標 `source_dated`），寫入層的重複防護照常生效：
+   內容與前一個資料日逐列相同的那一天不寫，列在補不到的日子裡。有補不到的日子時結束碼是 1。
+5. 用 `scripts/pinned_reports.py` 重生這幾天已發布的報表：只有 00400A 換成新資料，其他 ETF 固定在發布當時的資料日期。
+
+- 開發機也開始拿到 403 時：先升級排程用的那個 Python 的 Playwright（`python -m pip install -U playwright`）。
+  User-Agent 取 Playwright 自帶的 Desktop Chrome 字串，跟著 Playwright 的版本走（2026-12-16 開發機是 1.57.0、Chrome/143）。
+  升級後還是 403，再重做上面的對照。這些條件是對方前端的判斷規則，隨時可能再變。
+- 只想看要補哪幾天：在 repo 裡 `python scripts/backfill_cathay.py --dry-run`（會實際連國泰，不寫入）。
+- 沒測過的：非雲端的海外 IP、Cloudflare Workers 的出口。
+
 ## 兆豐：GitHub runner 被 Akamai 依來源 IP 擋
 
 `www.megafunds.com.tw` 以 CNAME 指到 Akamai（`edgekey.net`）。runner 最後一次成功是 2026-09-20 16:46Z，
@@ -192,28 +257,33 @@ Azure AS8075、美國）：
 
 ### 現行做法：開發機的排程每天補（2026-11-27 起）
 
-每日班次照樣會試抓兆豐、照樣拿到 403（log 有一行 ERROR，無害）。真正的資料由開發機補：
+每日班次照樣會試抓兆豐、照樣拿到 403（log 有一行 ERROR，無害）。真正的資料由開發機補；
+同一個排程也補國泰 00400A（見上方「國泰：API 被 Akamai 擋」）：
 
 | 項目 | 內容 |
 | --- | --- |
 | 排程 | Windows 工作排程器 `TWActiveETFCrawler-MegaBackfill`，每天 19:10 與 22:10（台北時間；主班次 18:25 跑完之後。錯過會在下次能跑時補跑；要登入著才會跑） |
-| 跑什麼 | `scripts/local_megafunds_job.ps1`：等每日班次結束 → 專用 clone 同步到 `origin/main` → 封存（`scripts/archive_holdings.py prune`；失敗不擋回補，只讓結束碼變 1） → `scripts/backfill_megafunds.py` → 有變更就 commit、push 到 `main`（被拒就重新同步重做，最多三次） |
-| 補哪幾天 | DB 裡 00996A 最後一個資料日期之後，到兆豐頁面最新基準日為止的每個交易日；開發機關機幾天，下次開機會一次補齊（上限 40 個交易日） |
-| 報表 | 用 `scripts/pinned_reports.py` 重生這幾天已發布的報表：只有 00996A 換成新資料，其他 ETF 固定在發布當時的資料日期 |
+| 跑什麼 | `scripts/local_megafunds_job.ps1`：等每日班次結束 → 專用 clone 同步到 `origin/main` → 封存（`scripts/archive_holdings.py prune`；失敗不擋回補，只讓結束碼變 1） → `scripts/backfill_megafunds.py` → `scripts/backfill_cathay.py` → 有變更就 commit、push 到 `main`（被拒就重新同步重做，最多三次）。兩支回補各補各的：其中一支回報失敗時，另一支補到的照樣 commit、push，結束碼是 1；任何一支中途當掉（沒有寫出結果檔）時，這一次整個不 commit，下一次排程重新同步後重做。commit 標題是「data: 本機回補兆豐 00996A <日期>、國泰 00400A <日期>」，只列有補到資料的來源 |
+| 補哪幾天 | DB 裡 00996A 最後一個資料日期之後，到兆豐頁面最新基準日為止的每個交易日；00400A 同樣從 DB 最後一個資料日期補到國泰已發布的最新基準日（規則見「國泰：API 被 Akamai 擋」）。開發機關機幾天，下次開機會一次補齊（兩檔各自上限 40 個交易日） |
+| 報表 | 用 `scripts/pinned_reports.py` 重生這幾天已發布的報表：只有補到的那一檔（00996A、00400A）換成新資料，其他 ETF 固定在發布當時的資料日期 |
 | 本機封存 | `%LOCALAPPDATA%\TWActiveETFCrawler\archive\etf_holdings_archive.db` 存持股的完整歷史；repo 資料庫超過保留範圍時由封存那一步清理。不在 `megafill` 資料夾裡，移除排程不會刪到它。規則、重生較早報表與換電腦見 `.ai/guides/data-archive.md` |
 | 專用 clone | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\repo`（淺層 clone，帶標記檔 `.megafill-clone`；job 只在有標記檔的目錄裡動作，因為它會 `git reset --hard`）。**不要在那裡開發** |
 | 紀錄 | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\logs\megafill-YYYY-MM.log`；`Get-ScheduledTaskInfo -TaskName TWActiveETFCrawler-MegaBackfill` 看上次結果 |
 | 建立／重建 | 在開發用的 repo 跑 `pwsh -File scripts/setup_local_megafunds_job.ps1`（重複執行是安全的；憑證用這台電腦既有的 git 與 gh 登入狀態） |
-| 手動補 | `pwsh -File "$env:LOCALAPPDATA\TWActiveETFCrawler\megafill\repo\scripts\local_megafunds_job.ps1"`；只想看要補哪幾天：在 repo 裡 `python scripts/backfill_megafunds.py --dry-run` |
+| 手動補 | `pwsh -File "$env:LOCALAPPDATA\TWActiveETFCrawler\megafill\repo\scripts\local_megafunds_job.ps1"`；只想看要補哪幾天：在 repo 裡 `python scripts/backfill_megafunds.py --dry-run`、`python scripts/backfill_cathay.py --dry-run` |
 | 移除 | `Unregister-ScheduledTask -TaskName TWActiveETFCrawler-MegaBackfill -Confirm:$false`，再刪掉 `megafill` 資料夾 |
 
-- 主班次發布的當日報表會先把 00996A 列在「今日沒有新資料」，排程補完、重生報表後消失（約 45 分鐘）。
-- 警報：每日班次最後一步的停更檢查不再忽略 00996A。平常它在那裡是落後 1 個交易日；開發機連續 3 個
-  交易日沒補到，班次就變紅、GitHub 寄信。開發機要長時間關機時，把 repo 變數 `STALE_IGNORE` 設成 `00996A`。
+- 主班次發布的當日報表會先把 00996A 與 00400A 列在「今日沒有新資料」，排程補完、重生報表後消失（約 45 分鐘）。
+- 警報：每日班次最後一步的停更檢查不忽略 00996A 與 00400A。平常它們在那裡是落後 1 個交易日；開發機連續 3 個
+  交易日沒補到，班次就變紅、GitHub 寄信。開發機要長時間關機時，把 repo 變數 `STALE_IGNORE` 設成 `00996A,00400A`
+  （逗號分隔）。
 - 開發機與 runner 同時 push 會撞：DB 是 binary，後 push 的那一邊會被拒。job 會先等每日班次結束再動手，
   被拒就重新同步、整個重做；runner 那一邊被拒則是那個班次失敗（後備班次會再跑）。
 - 換一台電腦：在新電腦 clone repo、確認 `git push` 與 `gh` 能用，跑一次 `setup_local_megafunds_job.ps1`；
   舊電腦照「移除」做。兩台同時跑不會壞資料（後跑的那台會發現沒有要補的），但沒有必要。
+- 改了 `local_megafunds_job.ps1` 本身時，合併後第一次排程跑的還是舊版：PowerShell 開跑時就把整支腳本讀完了，
+  同步到 `origin/main` 是在裡面才做的（2026-12-16 在暫存的模擬環境實測）。第二次起才是新版；
+  回補用的 python 腳本則是同步後當場生效。
 
 ## 中信：舊網域的頁面沒有資料
 

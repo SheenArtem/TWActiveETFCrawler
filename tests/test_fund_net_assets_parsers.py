@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 from src.abfunds_scraper import ABFundsScraper
 from src.allianz_scraper import AllianzScraper
 from src.capital_scraper import CapitalScraper
-from src.cathay_scraper import CathayScraper
+from src.cathay_scraper import CathayRequestError, CathayScraper
 from src.ctbc_scraper import CTBCScraper
 from src.ezmoney_scraper import EZMoneyScraper
 from src.fhtrust_scraper import FHTrustScraper
@@ -274,15 +274,31 @@ class FileAndApiSourcesTest(unittest.TestCase):
         scraper = CathayScraper()
         scraper._random_delay = lambda: None
 
-        def get(url, **kwargs):
-            return Mock(json=lambda: assets if 'GetETFAssets' in url else stocks, raise_for_status=lambda: None)
+        def get_json(url):
+            return assets if 'GetETFAssets' in url else stocks
 
-        with patch.object(scraper.session, 'get', side_effect=get):
+        with patch.object(scraper, '_get_json', side_effect=get_json):
             same_day = scraper.get_etf_holdings('00400A', '2026-12-03')
             other_day = scraper.get_etf_holdings('00400A', '2026-12-04')
         self.assertEqual(same_day[0][FUND_NET_ASSETS_KEY], 31404560545)
         self.assertEqual([(r['stock_code'], r['shares'], r['date']) for r in other_day], [('2330', 1641000, '2026-12-04')])
         self.assertNotIn(FUND_NET_ASSETS_KEY, other_day[0])
+
+    def test_cathay_latest_data_date_is_the_assets_base_date(self):
+        # 2026-12-16 中午實抓：查當天（還沒發布）時，GetETFAssets 回的是前一個交易日 12/15 的資產
+        published = {'result': {'preDate': '2026/12/15', 'fundNav': '25,455,408,407',
+                                'fundOutstandingShares': '2,515,140,000', 'fundPerNav': '10.12'}, 'success': True}
+        saturday = {'result': None, 'returnCode': '4005', 'success': False, 'returnMessage': '查無資料'}
+        scraper = CathayScraper()
+        scraper._random_delay = lambda: None
+
+        with patch.object(scraper, '_get_json', return_value=published) as get_json:
+            self.assertEqual(scraper.get_latest_data_date('00400A', '2026-12-16'), '2026-12-15')
+        self.assertIn('GetETFAssets?FundCode=EA&SearchDate=2026-12-16', get_json.call_args.args[0])
+        with patch.object(scraper, '_get_json', return_value=saturday):
+            self.assertIsNone(scraper.get_latest_data_date('00400A', '2026-12-05'))
+        with patch.object(scraper, '_get_json', side_effect=CathayRequestError('HTTP 403')):  # 被前端擋：不往外丟
+            self.assertIsNone(scraper.get_latest_data_date('00400A', '2026-12-16'))
 
     def test_ezmoney_excel_header(self):
         layout = [['資料日期：115/12/04', None, None, None], [None] * 4, ['基金資產', None, None, None],
