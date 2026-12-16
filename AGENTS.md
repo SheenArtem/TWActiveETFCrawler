@@ -61,3 +61,4 @@ PCF（申購買回清單）是法規每日必揭露，檔案格式與網址規�
 | `src/config.py` | 開關與門檻（含 `REJECT_DUPLICATE_OF_PREVIOUS_DAY`） |
 | `scripts/archive_holdings.py` | 本機封存的同步規則、repo 資料庫的保留天數與大小上限 |
 | `src/trading_calendar.py` | 證交所休市日清單與交易日判定（下一年由 `trading-calendar.yml` 每週檢查、公布後自動開 PR） |
+| `scripts/backup_gate.py` | 後備類班次（schedule 或 mode=backup）可以起跑的時段與交易日把關 |

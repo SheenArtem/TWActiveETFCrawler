@@ -286,14 +286,14 @@ Azure AS8075、美國）：
 | 項目 | 內容 |
 | --- | --- |
 | 排程 | Windows 工作排程器 `TWActiveETFCrawler-MegaBackfill`，每天 19:10 與 22:10（台北時間；主班次 18:25 跑完之後。錯過會在下次能跑時補跑；要登入著才會跑） |
-| 跑什麼 | `scripts/local_megafunds_job.ps1`：等每日班次結束 → 專用 clone 同步到 `origin/main` → 封存（`scripts/archive_holdings.py prune`；失敗不擋回補，只讓結束碼變 1） → `scripts/backfill_megafunds.py` → `scripts/backfill_cathay.py` → 有變更就 commit、push 到 `main`（被拒就重新同步重做，最多三次）。兩支回補各補各的：其中一支回報失敗時，另一支補到的照樣 commit、push，結束碼是 1；任何一支中途當掉（沒有寫出結果檔）時，這一次整個不 commit，下一次排程重新同步後重做。commit 標題是「data: 本機回補兆豐 00996A <日期>、國泰 00400A <日期>」，只列有補到資料的來源 |
+| 跑什麼 | `scripts/local_megafunds_job.ps1`：等每日班次結束 → 專用 clone 同步到 `origin/main` → 封存（`scripts/archive_holdings.py prune`；失敗不擋回補，只讓結束碼變 1） → `scripts/backfill_megafunds.py` → `scripts/backfill_cathay.py` → 有變更就 commit、push 到 `main`（被拒就重新同步重做，最多三次） → UTC 13:00 以後（台北 21:00 以後，也就是 22:10 那一次）觸發當晚的後備班次（用 `gh` 對 `daily-scraper.yml` 送 `workflow_dispatch`，帶 `mode=backup`；一個 UTC 日最多一次）。兩支回補各補各的：其中一支回報失敗時，另一支補到的照樣 commit、push，結束碼是 1；任何一支中途當掉（沒有寫出結果檔）時，這一次整個不 commit，下一次排程重新同步後重做。commit 標題是「data: 本機回補兆豐 00996A <日期>、國泰 00400A <日期>」，只列有補到資料的來源 |
 | 補哪幾天 | DB 裡 00996A 最後一個資料日期之後，到兆豐頁面最新基準日為止的每個交易日；00400A 同樣從 DB 最後一個資料日期補到國泰已發布的最新基準日（規則見「國泰：API 被 Akamai 擋」）。開發機關機幾天，下次開機會一次補齊（兩檔各自上限 40 個交易日） |
 | 報表 | 用 `scripts/pinned_reports.py` 重生這幾天已發布的報表：只有補到的那一檔（00996A、00400A）換成新資料，其他 ETF 固定在發布當時的資料日期 |
 | 本機封存 | `%LOCALAPPDATA%\TWActiveETFCrawler\archive\etf_holdings_archive.db` 存持股的完整歷史；repo 資料庫超過保留範圍時由封存那一步清理。不在 `megafill` 資料夾裡，移除排程不會刪到它。規則、重生較早報表與換電腦見 `.ai/guides/data-archive.md` |
 | 專用 clone | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\repo`（淺層 clone，帶標記檔 `.megafill-clone`；job 只在有標記檔的目錄裡動作，因為它會 `git reset --hard`）。**不要在那裡開發** |
 | 紀錄 | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\logs\megafill-YYYY-MM.log`；`Get-ScheduledTaskInfo -TaskName TWActiveETFCrawler-MegaBackfill` 看上次結果 |
 | 建立／重建 | 在開發用的 repo 跑 `pwsh -File scripts/setup_local_megafunds_job.ps1`（重複執行是安全的；憑證用這台電腦既有的 git 與 gh 登入狀態） |
-| 手動補 | `pwsh -File "$env:LOCALAPPDATA\TWActiveETFCrawler\megafill\repo\scripts\local_megafunds_job.ps1"`；只想看要補哪幾天：在 repo 裡 `python scripts/backfill_megafunds.py --dry-run`、`python scripts/backfill_cathay.py --dry-run` |
+| 手動補 | `pwsh -File "$env:LOCALAPPDATA\TWActiveETFCrawler\megafill\repo\scripts\local_megafunds_job.ps1"`（台北 21:00 以後手動跑也會觸發一次後備班次，同一個 UTC 日已經觸發過就不會；不想觸發就加 `-NoDispatch`）；只想看要補哪幾天：在 repo 裡 `python scripts/backfill_megafunds.py --dry-run`、`python scripts/backfill_cathay.py --dry-run` |
 | 移除 | `Unregister-ScheduledTask -TaskName TWActiveETFCrawler-MegaBackfill -Confirm:$false`，再刪掉 `megafill` 資料夾 |
 
 - 主班次發布的當日報表會先把 00996A 與 00400A 列在「今日沒有新資料」，排程補完、重生報表後消失（約 45 分鐘）。
@@ -302,8 +302,16 @@ Azure AS8075、美國）：
   （逗號分隔）。
 - 開發機與 runner 同時 push 會撞：DB 是 binary，後 push 的那一邊會被拒。job 會先等每日班次結束再動手，
   被拒就重新同步、整個重做；runner 那一邊被拒則是那個班次失敗（後備班次會再跑）。
+- 觸發後備班次：每日班次有來源沒抓到時，要靠當晚的後備班次再抓一次。GitHub 的 `schedule` 常常晚十幾個小時
+  才產生事件（2026-12 的延遲中位數 15 小時），當晚等於沒有後備，所以由這個排程在 22:10 那一次補完之後送
+  （`mode=backup`）。這一次有沒有補到資料、回補有沒有失敗都觸發；要不要重抓由工作流程的守衛決定（時段、
+  交易日與寫入進度，見 `date-alignment.md`「CI 早退守衛與 `created_at` 的契約」）。觸發成功的 UTC 日期記在
+  紀錄目錄的 `last-backup-dispatch.txt`；觸發失敗只記在紀錄檔、讓結束碼變 1（當晚不會自動再試，要補就手動
+  再跑一次）。**開發機沒開的晚上就沒有後備**：GitHub 的 `schedule` 還留著，但照目前的延遲，多半落在可以起跑的
+  時段之外。在模擬環境測這支腳本時加 `-NoDispatch`，或把 `gh` 換成假的：觸發的對象寫死是正式的 repo。
 - 換一台電腦：在新電腦 clone repo、確認 `git push` 與 `gh` 能用，跑一次 `setup_local_megafunds_job.ps1`；
-  舊電腦照「移除」做。兩台同時跑不會壞資料（後跑的那台會發現沒有要補的），但沒有必要。
+  舊電腦照「移除」做。兩台同時跑不會壞資料（後跑的那台會發現沒有要補的），但沒有必要，而且兩台會
+  各觸發一次後備班次（「今天觸發過了」記在各自的紀錄目錄）。
 - 改了 `local_megafunds_job.ps1` 本身時，合併後第一次排程跑的還是舊版：PowerShell 開跑時就把整支腳本讀完了，
   同步到 `origin/main` 是在裡面才做的（2026-12-16 在暫存的模擬環境實測）。第二次起才是新版；
   回補用的 python 腳本則是同步後當場生效。
