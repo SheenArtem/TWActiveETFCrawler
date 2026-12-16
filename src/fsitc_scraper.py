@@ -21,6 +21,17 @@
 Get_BuySellA（申購買回清單上半部，A 欄標籤、B 欄值）。它的 sdate 是 PCF 適用日、不是基準日；
 基準日寫在「YYYY-MM-DD 每基數…」標籤裡，等於持股的 sdate 才採用。2026-12-04 實測查 12/04：
 Get_hd 的 sdate 是 12/03，Get_BuySellA 標「2026-12-03 每基數實際申購總價金(元)」，兩者一致。
+
+連線逾時與重試（2026-12-16）：Get_hd 與 Get_BuySellA 都經過 _post_api()，共用同一套逾時與重試。
+連線逾時 10 秒、讀取逾時 30 秒；連線中斷、逾時或 HTTP 429/500/502/503/504 就重試，
+最多重試 MAX_RETRIES 次（預設 3），重試前依序等 2、4、8 秒。
+依據：GitHub Actions 2026-10-20～12-16 的 83 個實際抓取的班次、166 次 Get_hd 呼叫，162 次成功，
+回應時間中位數 0.62 秒、99 百分位 6.23 秒、最大 8.97 秒（12-10），已逼近原本的 10 秒上限；
+最慢的都是每班的第一個請求（00994A）。失敗的 4 次全在 2026-12-15：10:27Z 的主班次與
+10:43Z 的另一個班次，每班 00994A 與 00408A 各一次，都是 10 秒讀取逾時；當時 Get_hd 只呼叫一次、
+沒有重試，兩檔當天沒有資料。
+沒有驗證過：12-15 那種情況下，多等 20 秒或重試幾次能不能拿到資料。那天兩個班次相隔 16 分鐘都逾時；
+這種長時間的服務中斷，重試救不了，要靠當晚較晚的班次再試。
 """
 import json
 import re
@@ -35,6 +46,10 @@ from src.stock_markets import market_of, normalize_code
 from src.fund_net_assets import attach_fund_net_assets, checked_net_assets, parse_amount
 import time
 import random
+
+# 兩支 WebAPI 呼叫共用的逾時與重試條件（用在 _post_api），依據見檔案開頭「連線逾時與重試」
+REQUEST_TIMEOUT = (10, 30)  # requests 的 (連線逾時, 讀取逾時)，單位秒
+RETRY_STATUSES = {429, 500, 502, 503, 504}  # 回應是這些 HTTP 狀態碼時重試
 
 class FSITCScraper:
     """第一金投信 (FSITC) 爬蟲"""
@@ -62,6 +77,44 @@ class FSITCScraper:
             'Origin': 'https://www.fsitc.com.tw',
             'Referer': 'https://www.fsitc.com.tw/FundDetail.aspx'
         })
+
+    def _post_api(self, url: str, payload: Dict[str, str]) -> requests.Response:
+        """
+        對第一金 WebAPI 發 POST，Get_hd 與 Get_BuySellA 共用：逾時用 REQUEST_TIMEOUT，失敗就重試。
+
+        最多嘗試 MAX_RETRIES + 1 次（MAX_RETRIES 在呼叫當下才讀取；小於 0 當成 0，至少嘗試一次）。
+        只有兩種情況會重試：
+        - session.post 丟出 requests.ConnectionError 或 requests.Timeout（連線中斷、連線或讀取逾時）
+        - 回應的狀態碼在 RETRY_STATUSES 裡
+        第 k 次重試之前先等 2 ** k 秒（2、4、8…，沒有上限）；第一次嘗試之前、最後一次失敗之後都不等。
+        每一次失敗的嘗試記一行 WARNING：哪一支 API、參數、第幾次／共幾次、原因。
+
+        結束方式只有三種：
+        a. 拿到狀態碼不在 RETRY_STATUSES 裡的回應：立刻回傳，不管是不是 200（例如 404 不重試，由呼叫端處理）
+        b. 次數用完、最後一次是例外：把那個例外原樣丟出去
+        c. 次數用完、最後一次是 RETRY_STATUSES 的回應：回傳那個回應，由呼叫端照非 200 處理
+        其他例外（不是 ConnectionError／Timeout）不攔，直接往外丟、不重試。
+
+        最壞情況（預設 MAX_RETRIES=3、每次都等到讀取逾時）：4 × 30 秒加上中間等的 2 + 4 + 8 秒，
+        約 134 秒才放棄；連線階段也慢的話更久（連線逾時每次 10 秒）。
+        改成這樣之前，Get_hd 只試一次、10 秒就放棄。
+        """
+        api_name = url.rsplit('/', 1)[-1]
+        attempts = max(MAX_RETRIES, 0) + 1
+        for attempt in range(1, attempts + 1):
+            if attempt > 1:
+                time.sleep(2 ** (attempt - 1))  # 第 k 次重試（第 k + 1 次嘗試）之前等 2 ** k 秒
+            try:
+                response = self.session.post(url, json=payload, timeout=REQUEST_TIMEOUT, verify=False)
+            except (requests.ConnectionError, requests.Timeout) as e:
+                logger.warning(f"FSITC {api_name} {payload}: attempt {attempt}/{attempts} failed: {type(e).__name__}: {e}")
+                if attempt == attempts:
+                    raise  # 結束方式 b
+                continue
+            if response.status_code not in RETRY_STATUSES:
+                return response  # 結束方式 a
+            logger.warning(f"FSITC {api_name} {payload}: attempt {attempt}/{attempts} failed: HTTP {response.status_code}")
+        return response  # 結束方式 c：最後一次仍是 RETRY_STATUSES 的回應
 
     def get_etf_holdings(self, etf_code: str, date: str) -> tuple[List[Dict[str, Any]], str]:
         """
@@ -93,7 +146,7 @@ class FSITCScraper:
             import urllib3
             urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
             
-            response = self.session.post(self.API_URL, json=payload, timeout=10, verify=False)
+            response = self._post_api(self.API_URL, payload)
             
             if response.status_code == 200:
                 try:
@@ -268,19 +321,11 @@ class FSITCScraper:
         """
         基金規模：用與 Get_hd 相同的參數呼叫 Get_BuySellA，取基準日＝data_date 的基金淨資產價值。
 
-        連線中斷或逾時重試 MAX_RETRIES 次（這個 session 沒有掛重試；這一次沒拿到，當天的規模就缺一筆）。
+        逾時與重試由 _post_api() 負責（與 Get_hd 同一套）。最後還是沒拿到正常回應時這裡丟例外
+        （連線中斷、逾時，或 raise_for_status() 對 4xx／5xx 丟的 HTTPError），
+        由 attach_fund_net_assets 記 WARNING：持股照常回傳，當天的規模缺一筆。
         """
-        for attempt in range(MAX_RETRIES + 1):
-            try:
-                response = self.session.post(
-                    self.BUYSELL_API_URL, json={"pStrFundID": fund_id, "pStrDate": request_date},
-                    timeout=10, verify=False,
-                )
-                break
-            except (requests.ConnectionError, requests.Timeout):
-                if attempt == MAX_RETRIES:
-                    raise
-                time.sleep(attempt + 1)
+        response = self._post_api(self.BUYSELL_API_URL, {"pStrFundID": fund_id, "pStrDate": request_date})
         response.raise_for_status()
         result = response.json().get('d')
         items = json.loads(result) if isinstance(result, str) else result
