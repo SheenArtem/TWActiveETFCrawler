@@ -1,8 +1,8 @@
 """
 後備類班次的把關（scripts/backup_gate.py）：可以起跑的時段、交易日、時區，以及命令列的結束碼。
 
-每個時刻都明確給定，不看現在幾點。守衛步驟在安裝相依套件之前就執行這支程式，
-所以命令列另有一組用 -S（不載入 site-packages）跑。
+每個時刻都明確給定，不看現在幾點；只有最後一個測試不帶 --now，它不看結論，只確認工作流程實際走的那條路
+走得通。守衛步驟在安裝相依套件之前就執行這支程式，所以命令列另有一組用 -S（不載入 site-packages）跑。
 """
 import importlib.util
 import io
@@ -96,22 +96,24 @@ class SkipReasonTest(unittest.TestCase):
     def test_two_real_landings_outside_the_window_are_skipped(self):
         # 實際發生過的兩個落點：2026-12-15 10:41Z（主班次結束後 12 分鐘就整班重抓）、
         # 2026-12-08 23:58Z（跑到一半會跨過 00:00Z）。兩天都是交易日，擋得下來只能靠時段。
-        for landing, started, bound in (("2026-12-15 10:41", "10:41", "11:00"),
+        for landing, started, bound in (("2026-12-15 10:41", "10:41", "11:30"),
                                         ("2026-12-08 23:58", "23:58", "23:30")):
             with self.subTest(landing=landing):
                 moment = utc(landing)
                 self.assertTrue(is_trading_day(moment.date()))
                 self.assert_skipped(backup_gate.skip_reason(moment, is_trading_day), started, bound)
 
-    def test_window_starts_at_1100_and_ends_before_2330(self):
-        # 邊界：11:00 整可以起跑，23:30 整不行。00:40 是 2026-11-24 那次跨日事故的起跑時刻（請求日期變成還沒收盤的下一天）。
-        for moment, started, bound in (("2026-12-16 10:59:59", "10:59", "11:00"),
+    def test_window_starts_at_1130_and_ends_before_2330(self):
+        # 邊界：11:30 整可以起跑，23:30 整不行。00:40 是 2026-11-24 那次跨日事故的起跑時刻（請求日期變成還沒收盤的下一天）。
+        # 11:05 在主班次之後，但開發機的第一次回補（11:10Z）還沒把兆豐與國泰補進來，起跑了一定整班重抓。
+        for moment, started, bound in (("2026-12-16 11:29:59", "11:29", "11:30"),
                                        ("2026-12-16 23:30:00", "23:30", "23:30"),
-                                       ("2026-11-24 00:40:00", "00:40", "11:00"),
-                                       ("2026-12-16 03:00:00", "03:00", "11:00")):
+                                       ("2026-11-24 00:40:00", "00:40", "11:30"),
+                                       ("2026-12-16 03:00:00", "03:00", "11:30"),
+                                       ("2026-12-16 11:05:00", "11:05", "11:30")):
             with self.subTest(skipped=moment):
                 self.assert_skipped(backup_gate.skip_reason(utc(moment), is_trading_day), started, bound)
-        for moment in ("2026-12-16 11:00:00", "2026-12-16 23:29:59"):
+        for moment in ("2026-12-16 11:30:00", "2026-12-16 23:29:59"):
             with self.subTest(allowed=moment):
                 self.assertIsNone(backup_gate.skip_reason(utc(moment), is_trading_day))
 
@@ -125,7 +127,7 @@ class SkipReasonTest(unittest.TestCase):
     def test_calendar_is_not_asked_outside_the_window(self):
         # 時段先於日曆：時段外不問日曆，原因也是時段（這裡的日曆一問就回「不是交易日」）。
         # 不用「一被呼叫就丟例外」的寫法：日曆丟出的例外會被當成交易日接住，丟了反而看不出有沒有被呼叫。
-        for moment, bound in (("2026-12-12 03:00", "11:00"), ("2026-12-15 10:41", "11:00"),
+        for moment, bound in (("2026-12-12 03:00", "11:30"), ("2026-12-15 10:41", "11:30"),
                               ("2026-12-16 23:30", "23:30"), ("2026-12-08 23:58", "23:30")):
             with self.subTest(moment=moment):
                 calendar = Mock(return_value=False)
@@ -163,11 +165,11 @@ class SkipReasonTest(unittest.TestCase):
             self.assertIsNone(backup_gate.skip_reason(datetime(2026, 12, 16, 14, 10), calendar))
             self.assert_asked_about(calendar, date(2026, 12, 16))
             self.assert_skipped(backup_gate.skip_reason(datetime(2026, 12, 16, 3, 0), is_trading_day),
-                                "03:00", "11:00")
+                                "03:00", "11:30")
 
 
 class CommandLineTest(unittest.TestCase):
-    """命令列：工作流程只看結束碼（0 繼續，其餘跳過）與 stdout 的那一行。"""
+    """命令列：工作流程只看結束碼（0 繼續、10 跳過；其他當成把關壞了，讓班次失敗）與 stdout 的那一行。"""
 
     def message(self, result, code):
         """結束碼要是 code，stdout 要剛好一行（空白行不算）；回傳那一行。"""
@@ -181,7 +183,7 @@ class CommandLineTest(unittest.TestCase):
         # 非交易日與時段外：結束碼 10、stdout 是原因；可以繼續：結束碼 0。第三個時刻不帶秒數，兩種寫法都要收。
         self.assertIn("2026-12-12", self.message(run_gate("2026-12-12T14:10:00"), SKIP))
         self.message(run_gate("2026-12-16T14:10:00"), CONTINUE)
-        self.assertIn("11:00", self.message(run_gate("2026-12-16T10:41"), SKIP))
+        self.assertIn("11:30", self.message(run_gate("2026-12-16T10:41"), SKIP))
 
     def test_runs_without_third_party_packages(self):
         # 守衛步驟在安裝相依套件之前執行，用的是 runner 內建的 python3，沒有 loguru；-S 不載入 site-packages，等於那個環境。
@@ -197,7 +199,7 @@ class CommandLineTest(unittest.TestCase):
     def test_now_argument_is_utc_whatever_the_local_timezone(self):
         # --now 給的是 UTC。開發機的本地時區是 UTC+8，事後查問題時被當成本地時間就差 8 小時、結論相反。
         self.message(run_gate("2026-12-16T14:10:00", TZ="CST-8"), CONTINUE)
-        self.assertIn("11:00", self.message(run_gate("2026-12-16T03:00", TZ="CST-8"), SKIP))
+        self.assertIn("11:30", self.message(run_gate("2026-12-16T03:00", TZ="CST-8"), SKIP))
 
     def test_missing_calendar_counts_as_a_trading_day(self):
         # 日曆載入失敗（這裡把程式複製到沒有 src/ 的目錄）：當成交易日繼續，stderr 留一行提示；
@@ -209,7 +211,18 @@ class CommandLineTest(unittest.TestCase):
             saturday = run_gate("2026-12-12T14:10:00", cwd=bare)
             self.message(saturday, CONTINUE)
             self.assertTrue(saturday.stderr.strip(), "日曆載入失敗要在 stderr 留提示")
-            self.assertIn("11:00", self.message(run_gate("2026-12-12T03:00", cwd=bare), SKIP))
+            self.assertIn("11:30", self.message(run_gate("2026-12-12T03:00", cwd=bare), SKIP))
+
+    def test_runs_without_the_now_argument(self):
+        # 工作流程的呼叫不帶 --now，用的是現在的時刻；前面的測試都沒有走到那一支。結論隨執行當下而定，
+        # 所以不看結論，只確認走得通：結束碼是 0 或 10（當掉是 1、參數錯誤是 2），stdout 剛好一行。
+        # 這一支壞了的話，每一班後備都會被當成「把關壞了」而失敗。-S 那一次等於守衛步驟的環境。
+        for options in ((), ("-S",)):
+            with self.subTest(options=options):
+                result = run_python(*options, SCRIPT)
+                self.assertIn(result.returncode, (CONTINUE, SKIP),
+                              f"結束碼 {result.returncode}；stdout={result.stdout!r}；stderr={result.stderr!r}")
+                self.message(result, result.returncode)
 
 
 if __name__ == "__main__":
