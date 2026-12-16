@@ -6,11 +6,12 @@
 - 官網為前端 SPA，無獨立 PCF 檔案下載網址；頁面「匯出 Excel」亦在前端由同一支
   `GetETFDetailStockList` JSON 組裝而成。
 - 此 endpoint 帶 `SearchDate` 參數，回傳每檔的 `stockCode` / `stockName` /
-  `volumn`(股數) / `weights`(權重%)，市值未提供一律寫 0；非交易日或未來日回
-  `success=False`、`result=None`。
+  `volumn`(股數) / `weights`(權重%)，市值未提供一律寫 0；休市的日子回
+  `success=False`、`returnMessage=查無資料`、`result=None`。
 - **已知風險（唯一仍依賴寫入層重複防護的來源）**：對「已到當日交易日但尚未產出當日持股」
-  的查詢會靜默回傳前一交易日的持股，且回應中無任何日期欄位可辨識。因此不可標記
-  `source_dated`，必須由 `Database._reject_duplicate_snapshots` 攔截未更新的重複快照。
+  的查詢會靜默回傳前一交易日的持股（當日發布之後查次一交易日也一樣），且回應中無任何日期欄位
+  可辨識。因此不可標記 `source_dated`，必須由 `Database._reject_duplicate_snapshots` 攔截
+  未更新的重複快照。
 
 連線方式與已知風險（2026-12-16）：
 - API 前面的 Akamai 自 2026-12-11 起對 `requests` 與 curl 一律回 403（Access Denied），換 User-Agent
@@ -26,7 +27,7 @@
 不需要瀏覽器）。它回 `preDate`（基金資產的基準日）與 `fundNav`（基金淨資產，元），等於持股日期
 （請求日期）才採用。2026-12-04 實測：SearchDate=12/03 回 preDate 12/03、12/04 回 12/04、
 未來日 12/07 靜默回 12/04、週六 12/05 回 success=false。2026-12-16 中午實測：查當天（還沒發布）
-回 preDate 12/15，查次一交易日 12/17 回 success=false。
+回 preDate 12/15，查次一交易日 12/17 回 success=false；當晚 12/16 發布之後再查 12/17，靜默回 12/16。
 """
 import random
 import re
@@ -129,42 +130,67 @@ class CathayScraper:
             logger.warning(f"Cathay: ETF {etf_code} not in mapping")
         return fc
 
-    def get_etf_holdings(self, etf_code: str, date: str, must_answer: bool = False) -> List[Dict[str, Any]]:
+    def get_etf_holdings(self, etf_code: str, date: str) -> List[Dict[str, Any]]:
         """
         傳入 date 作為 SearchDate 查詢該日持股 (YYYY-MM-DD)。
         非交易日 API result 為 null, 回傳空陣列。
 
-        預設（每日班次）沒問到時也回空陣列。must_answer=True（本機回補）時，空陣列只代表來源明講「查無資料」；
-        沒問到（持股或基金資產任何一次連不上、被擋、回應不是預期的樣子）一律丟 CathayRequestError。
-        回補要分得出這兩種：跳過沒問到的日子，之後就不會再回頭補（見 scripts/backfill_cathay.py）。
+        每日班次用，沒問到時也回空陣列。本機回補要分得出「那天休市」與「沒問到」，用 get_confirmed_holdings()。
         """
         fund_code = self._get_fund_code(etf_code)
         if not fund_code:
             return []
 
-        url = f"{API_BASE}{STOCKLIST_ENDPOINT}?FundCode={fund_code}&SearchDate={date}"
         logger.info(f"Cathay: fetching {etf_code} (FundCode={fund_code}) for {date}")
-        self._random_delay()
         try:
-            data = self._get_json(url)
+            data = self._ask(STOCKLIST_ENDPOINT, fund_code, date)
         except CathayRequestError as e:
-            if must_answer:
-                raise
             logger.error(f"Cathay: request failed for {etf_code} on {date}: {e}")
             return []
 
         if not data.get('success'):
-            if must_answer and data.get('returnMessage') != NO_DATA_MESSAGE:
-                raise CathayRequestError(f"API non-success: {data.get('returnMessage')}")
             logger.warning(f"Cathay: API non-success for {etf_code} on {date}: {data.get('returnMessage')}")
             return []
 
-        stock_list = data.get('result') or []
-        if not stock_list and not must_answer:
+        stock_list = data.get('result')
+        if not stock_list:
             # 非交易日或當日尚無資料, result 為 null
             logger.info(f"Cathay: no holdings for {etf_code} on {date} (non-trading day?)")
             return []
 
+        holdings = self._parse_stock_list(stock_list, etf_code, date)
+        attach_fund_net_assets(holdings, f"Cathay {etf_code}", lambda: self._parse_fund_net_assets(
+            self._ask(ASSETS_ENDPOINT, fund_code, date), date))
+        logger.info(f"Cathay: parsed {len(holdings)} holdings for {etf_code} on {date}")
+        return holdings
+
+    def get_confirmed_holdings(self, etf_code: str, date: str) -> List[Dict[str, Any]]:
+        """
+        本機回補用：date（YYYY-MM-DD）的持股，持股與基金資產兩支 API 都問到了才回。
+
+        回傳空陣列只有一個意思：兩支都明講「查無資料」，那天休市。任何一支連不上、被擋、沒有內容，或只有一支
+        說查無資料，一律丟 CathayRequestError：回補會跳過休市的日子，跳過的日子之後不會再回頭補
+        （見 scripts/backfill_cathay.py）。基金資產的基準日不是 date、或規模的數字對不起來時，照樣回持股，但不帶基金規模。
+        """
+        fund_code = CATHAY_ETF_CODES[etf_code]
+        stocks = self._ask(STOCKLIST_ENDPOINT, fund_code, date)
+        assets = self._ask(ASSETS_ENDPOINT, fund_code, date)
+        if all(not answer.get('success') and answer.get('returnMessage') == NO_DATA_MESSAGE
+               for answer in (stocks, assets)):
+            return []
+        for name, answer in (('holdings', stocks), ('assets', assets)):
+            if not answer.get('success') or not answer.get('result'):
+                raise CathayRequestError(f"{name} API has no result: success={answer.get('success')}, "
+                                         f"message={answer.get('returnMessage')}")
+        holdings = self._parse_stock_list(stocks['result'], etf_code, date)
+        if not holdings:
+            raise CathayRequestError("holdings API has no usable rows")
+        attach_fund_net_assets(holdings, f"Cathay {etf_code}", lambda: self._parse_fund_net_assets(assets, date))
+        return holdings
+
+    @staticmethod
+    def _parse_stock_list(stock_list: List[Dict[str, Any]], etf_code: str, date: str) -> List[Dict[str, Any]]:
+        """持股 API 的 `result` 轉成持股列；沒有股票代號的列不收。"""
         holdings = []
         for row in stock_list:
             stock_code = (row.get('stockCode') or '').strip()
@@ -188,16 +214,6 @@ class CathayScraper:
                 'weight': weight,
                 'date': date,
             })
-
-        if must_answer:
-            if not holdings:
-                raise CathayRequestError("API success without usable holdings")
-            assets = self._get_assets(fund_code, date)  # 在這裡問：attach_fund_net_assets 會把例外吞掉
-        else:
-            assets = None
-        attach_fund_net_assets(holdings, f"Cathay {etf_code}", lambda: self._parse_fund_net_assets(
-            self._get_assets(fund_code, date) if assets is None else assets, date))
-        logger.info(f"Cathay: parsed {len(holdings)} holdings for {etf_code} on {date}")
         return holdings
 
     def get_latest_data_date(self, etf_code: str, date: str) -> Optional[str]:
@@ -211,15 +227,15 @@ class CathayScraper:
         if not fund_code:
             return None
         try:
-            return self._base_date(self._get_assets(fund_code, date))
+            return self._base_date(self._ask(ASSETS_ENDPOINT, fund_code, date))
         except CathayRequestError as e:
             logger.error(f"Cathay: request failed for the latest data date of {etf_code}: {e}")
             return None
 
-    def _get_assets(self, fund_code: str, date: str) -> Dict[str, Any]:
-        """基金資產：以同樣的 FundCode／SearchDate 呼叫 GetETFAssets 的回應；拿不到就丟 CathayRequestError。"""
+    def _ask(self, endpoint: str, fund_code: str, date: str) -> Dict[str, Any]:
+        """隔一小段時間後，以 FundCode／SearchDate 查一支 API，回傳解析後的 JSON；拿不到就丟 CathayRequestError。"""
         self._random_delay()
-        return self._get_json(f"{API_BASE}{ASSETS_ENDPOINT}?FundCode={fund_code}&SearchDate={date}")
+        return self._get_json(f"{API_BASE}{endpoint}?FundCode={fund_code}&SearchDate={date}")
 
     @staticmethod
     def _base_date(payload: Dict[str, Any]) -> Optional[str]:
