@@ -293,7 +293,7 @@ Azure AS8075、美國）：
 | 專用 clone | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\repo`（淺層 clone，帶標記檔 `.megafill-clone`；job 只在有標記檔的目錄裡動作，因為它會 `git reset --hard`）。**不要在那裡開發** |
 | 紀錄 | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\logs\megafill-YYYY-MM.log`；`Get-ScheduledTaskInfo -TaskName TWActiveETFCrawler-MegaBackfill` 看上次結果 |
 | 建立／重建 | 在開發用的 repo 跑 `pwsh -File scripts/setup_local_megafunds_job.ps1`（重複執行是安全的；憑證用這台電腦既有的 git 與 gh 登入狀態） |
-| 手動補 | `pwsh -File "$env:LOCALAPPDATA\TWActiveETFCrawler\megafill\repo\scripts\local_megafunds_job.ps1"`（台北 21:00 以後手動跑也會觸發一次後備班次，同一個 UTC 日已經觸發過就不會；不想觸發就加 `-NoDispatch`）；只想看要補哪幾天：在 repo 裡 `python scripts/backfill_megafunds.py --dry-run`、`python scripts/backfill_cathay.py --dry-run` |
+| 手動補 | `pwsh -File "$env:LOCALAPPDATA\TWActiveETFCrawler\megafill\repo\scripts\local_megafunds_job.ps1"`（台北 21:00 以後手動跑也會觸發一次後備班次，同一個 UTC 日已經觸發過就不會；不想觸發就加 `-NoDispatch`）；只想看要補哪幾天：在 repo 裡 `python scripts/backfill_megafunds.py --dry-run`、`python scripts/backfill_cathay.py --dry-run`。**這兩檔不要用 `main.py`（`--megafunds`、`--cathay`、`--all`）補**：它只寫最新的一天，寫了之後，中間還沒補到的日子就再也不會補，停更警報也會解除 |
 | 移除 | `Unregister-ScheduledTask -TaskName TWActiveETFCrawler-MegaBackfill -Confirm:$false`，再刪掉 `megafill` 資料夾 |
 
 - 主班次發布的當日報表會先把 00996A 與 00400A 列在「今日沒有新資料」，排程補完、重生報表後消失（約 45 分鐘）。
@@ -330,13 +330,16 @@ Azure AS8075、美國）：
 
 1. 抓最新一份，看它標的基準日。抓不到，或不是「不晚於最近一個交易日的交易日」，就什麼都不寫。
 2. 補 DB 裡 00996A 最後一個資料日期之後、到那一天為止的每個交易日（上限 40 個交易日）。最新那天用剛抓的。
+   交易日以 `src/trading_calendar.py` 為準：日曆把有開盤的日子誤記成休市時，那一天不會列進來，事後也不會提醒（國泰也一樣）。
 3. 更早的日子從它的下一個交易日找起；那個適用日沒有清單就再往後一個交易日，最多找到最新的基準日。看找到的第一份清單：
    - 基準日就是那一天：補。
    - 基準日還是前一個已經有持股的日子：那天沒有開盤（臨時休市、交易日曆還沒補）。**只有這種情況可以跳過**，後面的照補。
    - **其他情況一律停在那一天**（連不上、被擋、頁面改版、日期對不上、找不到清單），它和後面的日子都留到下一次，從那一天
      接著補。理由與國泰相同：先寫了後面的，那一天就再也不會補，停更檢查也不會響。
 4. 有跳過或留到下一次的日子時結束碼是 1。同一天一直補不到，00996A 會停在前一天，落後 3 個交易日時每日班次變紅，
-   原因看開發機的紀錄。
+   原因看開發機的紀錄，要手動再跑一次看上表「手動補」。
+5. 跳過的日子確定是臨時休市，就把它補進交易日曆，並重生日曆補好之前發布的日報，做法見 `date-alignment.md`
+   「請求日期與報表日期都要落在交易日」。
 
 ## 中信：舊網域的頁面沒有資料
 
