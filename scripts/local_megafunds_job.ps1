@@ -1,21 +1,23 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-本機排程：從這台電腦補兆豐 00996A 的持股，重生受影響的報表，推上 main；順便維護本機的持股封存檔。
+本機排程：從這台電腦補 GitHub runner 抓不到的來源（兆豐 00996A、國泰 00400A）的持股，重生受影響的報表，推上 main；順便維護本機的持股封存檔。
 
 .DESCRIPTION
-GitHub runner 被兆豐前端的 Akamai 依來源 IP 擋，每日班次抓不到 00996A；台灣的一般網路正常。
+GitHub runner 被兆豐與國泰前端的 Akamai 依來源網路擋，每日班次抓不到 00996A 與 00400A；台灣的一般網路正常。
 這支在「專用的 clone」裡跑，不碰開發用的工作目錄：
 
   等每日班次結束 -> 同步到 origin/main -> 封存（python scripts/archive_holdings.py prune）
-  -> python scripts/backfill_megafunds.py -> 有變更就 commit -> push
+  -> python scripts/backfill_megafunds.py -> python scripts/backfill_cathay.py -> 有變更就 commit -> push
+
+兩支回補腳本各補各的：其中一支回報失敗時，另一支補到的照樣 commit、push，最後的結束碼是 1。
 
 封存是附帶的工作：本機封存檔（$ArchiveDir\etf_holdings_archive.db）同步成 repo 資料庫的超集合；repo 資料庫超過保留範圍時，
 較早的列先確認封存檔裡有一模一樣的一列才刪（大多數日子不需要清，資料庫不變）。封存失敗不擋回補的 commit 與 push，
 只讓最後的結束碼變成 1。規則見 .ai/guides/data-archive.md。
 
 專用 clone 與排程由 scripts/setup_local_megafunds_job.ps1 建立。紀錄寫在專用 clone 旁邊的 logs 目錄。
-做法與維護方式見 .ai/guides/data-sources.md「兆豐：GitHub runner 被 Akamai 依來源 IP 擋」。
+做法與維護方式見 .ai/guides/data-sources.md「兆豐：GitHub runner 被 Akamai 依來源 IP 擋」與「國泰：API 被 Akamai 擋」。
 
 防呆：
 - 只在帶有標記檔 .megafill-clone、且 origin 是 TWActiveETFCrawler 的目錄裡動作。這支會 git reset --hard，
@@ -105,8 +107,14 @@ try {
     $origin = (Invoke-Git remote get-url origin | Select-Object -First 1)
     if ("$origin" -notmatch 'SheenArtem[/\\]TWActiveETFCrawler(\.git)?$') { throw "origin 不是本專案：$origin" }
     $python = if ($env:MEGAFILL_PYTHON) { $env:MEGAFILL_PYTHON } else { (Get-Command python -ErrorAction Stop).Source }
-    $resultFile = Join-Path $logDir 'last-result.json'
-    $pythonLog = Join-Path $logDir 'last-backfill.log'
+    # 這台電腦代補的來源，照順序跑。回補腳本的介面都一樣：--result-file、--log-file；
+    # 結果檔有 inserted（補了哪幾天）、missing（補不到的日子）與 message
+    $sources = @(
+        @{ Label = '兆豐 00996A'; Etf = '00996A'; Script = 'scripts/backfill_megafunds.py'
+           ResultFile = (Join-Path $logDir 'last-result.json'); LogFile = (Join-Path $logDir 'last-backfill.log') }
+        @{ Label = '國泰 00400A'; Etf = '00400A'; Script = 'scripts/backfill_cathay.py'
+           ResultFile = (Join-Path $logDir 'last-result-cathay.json'); LogFile = (Join-Path $logDir 'last-backfill-cathay.log') }
+    )
     $messageFile = Join-Path $logDir 'last-commit-message.txt'
     $archiveDb = Join-Path $ArchiveDir 'etf_holdings_archive.db'
     $archiveResultFile = Join-Path $logDir 'last-archive.json'
@@ -151,35 +159,56 @@ try {
         }
         $archivePruned = [bool]($archive -and $archive.pruned)
 
-        Remove-Item $resultFile, $pythonLog -ErrorAction SilentlyContinue
-        Push-Location $RepoDir
-        try {
-            $consoleOutput = & $python -X utf8 scripts/backfill_megafunds.py --result-file $resultFile --log-file $pythonLog 2>&1
-            $backfillExit = $LASTEXITCODE
-        } finally { Pop-Location }
-        if (Test-Path $pythonLog) {
-            Get-Content $pythonLog -Encoding utf8 | ForEach-Object { Write-Log "  $_" }
-        } else {
-            # 連紀錄檔都沒寫出來＝python 一開始就失敗（少套件、語法錯）；把主控台輸出留下來
-            $consoleOutput | ForEach-Object { Write-Log "  $_" }
+        $runs = [System.Collections.Generic.List[object]]::new()
+        foreach ($source in $sources) {
+            Write-Log "回補 $($source.Label)"
+            Remove-Item $source.ResultFile, $source.LogFile -ErrorAction SilentlyContinue
+            Push-Location $RepoDir
+            try {
+                $consoleOutput = & $python -X utf8 $source.Script --result-file $source.ResultFile --log-file $source.LogFile 2>&1
+                $sourceExit = $LASTEXITCODE
+            } finally { Pop-Location }
+            if (Test-Path $source.LogFile) {
+                Get-Content $source.LogFile -Encoding utf8 | ForEach-Object { Write-Log "  $_" }
+            } else {
+                # 連紀錄檔都沒寫出來＝python 一開始就失敗（少套件、語法錯）；把主控台輸出留下來
+                $consoleOutput | ForEach-Object { Write-Log "  $_" }
+            }
+            $runs.Add([pscustomobject]@{ Label = $source.Label; Etf = $source.Etf; ExitCode = $sourceExit
+                                         ResultFile = $source.ResultFile; Result = $null })
         }
+        $failedRuns = @($runs | Where-Object { $_.ExitCode -ne 0 })
 
         Invoke-Git add data/etf_holdings.db docs reports | Out-Null
         & git -C $RepoDir diff --cached --quiet
         if ($LASTEXITCODE -eq 0) {
-            if ($backfillExit -eq 0) { Write-Log '=== 完成：沒有要補的資料'; $exitCode = 0; $done = $true; break }
-            throw "回補失敗（結束碼 $backfillExit），沒有任何變更"
+            if ($failedRuns.Count -eq 0) { Write-Log '=== 完成：沒有要補的資料'; $exitCode = 0; $done = $true; break }
+            $failedCodes = foreach ($run in $failedRuns) { "$($run.Label) 結束碼 $($run.ExitCode)" }
+            throw "回補失敗（$($failedCodes -join '、')），沒有任何變更"
         }
 
         # 回補只要正常結束就會寫結果檔（沒有要補的也寫）。沒有結果檔＝python 中途當掉，不知道它寫了什麼：
         # 不提交，封存的清理也等下一次排程重做
-        if (-not (Test-Path $resultFile)) { throw "回補沒有寫出結果檔 $resultFile（結束碼 $backfillExit），這一次不提交" }
-        $result = Get-Content $resultFile -Raw -Encoding utf8 | ConvertFrom-Json
-        $days = @($result.inserted | Where-Object { $_ })  # 只有封存的清理改了資料庫時是空的
+        foreach ($run in $runs) {
+            if (-not (Test-Path $run.ResultFile)) {
+                throw "$($run.Label) 的回補沒有寫出結果檔 $($run.ResultFile)（結束碼 $($run.ExitCode)），這一次不提交"
+            }
+            $run.Result = Get-Content $run.ResultFile -Raw -Encoding utf8 | ConvertFrom-Json
+        }
+        $ranges = @()        # 每個有補到資料的來源一段：「兆豐 00996A 2026-12-16」
+        $filledEtfs = @()
+        foreach ($run in $runs) {
+            $days = @($run.Result.inserted | Where-Object { $_ })  # 這個來源沒有補到資料時是空的
+            if ($days.Count -eq 0) { continue }
+            $range = if ($days.Count -gt 1) { "$($days[0]) ~ $($days[-1])（$($days.Count) 天）" } else { "$($days[0])" }
+            $ranges += "$($run.Label) $range"
+            $filledEtfs += $run.Etf
+        }
         if ($archivePruned) {
             $prunedRows = '{0:N0} 列持股、{1:N0} 列基金規模' -f $archive.pruned_rows.holdings, $archive.pruned_rows.fund_assets
         }
-        if ($days.Count -eq 0 -and $archivePruned) {
+        if ($ranges.Count -eq 0 -and $archivePruned) {
+            # 只有封存的清理改了資料庫
             $body = @(
                 "data: 持股資料庫清到 $($archive.pruned_before)（較早的已存本機封存檔）",
                 '',
@@ -187,18 +216,22 @@ try {
                 'repo 的資料庫只保留最近一段，較早的列先確認本機封存檔裡有一模一樣的一列才刪。',
                 ('刪除 {0}；檔案 {1:N1} MiB -> {2:N1} MiB。' -f $prunedRows, ($archive.source_bytes_before / 1MB), ($archive.source_bytes_after / 1MB))
             )
-            if ($backfillExit -ne 0) { $body += "注意：回補腳本回報失敗（$($result.message)），見開發機的紀錄。" }
         } else {
-            $range = if ($days.Count -gt 1) { "$($days[0]) ~ $($days[-1])（$($days.Count) 天）" } else { "$($days[0])" }
             $body = @(
-                "data: 本機回補兆豐 00996A $range",
+                "data: 本機回補$($ranges -join '、')",
                 '',
-                '由 scripts/local_megafunds_job.ps1 在開發機的排程執行（GitHub runner 被兆豐前端依來源 IP 擋）。',
-                '只有 00996A 用新資料重生報表，其他 ETF 固定在發布當時的資料日期。'
+                '由 scripts/local_megafunds_job.ps1 在開發機的排程執行（GitHub runner 被這幾家的官網前端擋）。',
+                "只有 $($filledEtfs -join '、') 用新資料重生報表，其他 ETF 固定在發布當時的資料日期。"
             )
             if ($archivePruned) { $body += "repo 資料庫已清到 $($archive.pruned_before)：刪除 $prunedRows，較早的已存在本機封存檔。" }
-            if (@($result.missing).Count -gt 0) { $body += "來源查不到、沒有補的日子：$(@($result.missing) -join '、')" }
-            if ($backfillExit -ne 0) { $body += "注意：回補腳本回報失敗（$($result.message)），見開發機的紀錄。" }
+        }
+        $failedNotes = @()
+        foreach ($run in $runs) {
+            if (@($run.Result.missing).Count -gt 0) { $body += "$($run.Label) 來源查不到、沒有補的日子：$(@($run.Result.missing) -join '、')" }
+            if ($run.ExitCode -ne 0) {
+                $body += "注意：$($run.Label) 的回補腳本回報失敗（$($run.Result.message)），見開發機的紀錄。"
+                $failedNotes += "$($run.Label)：$($run.Result.message)"
+            }
         }
         Set-Content -Path $messageFile -Value $body -Encoding utf8
         Invoke-Git commit -q -F $messageFile | Out-Null
@@ -211,7 +244,7 @@ try {
         $pushOutput | ForEach-Object { Write-Log "  $_" }
         if ($pushExit -eq 0) {
             $done = $true
-            if ($backfillExit -ne 0) { throw "資料已推上去，但回補腳本回報失敗：$($result.message)" }
+            if ($failedNotes.Count -gt 0) { throw "資料已推上去，但有回補腳本回報失敗：$($failedNotes -join '；')" }
             Write-Log '=== 完成：已 push 到 main'
             $exitCode = 0
         } else {

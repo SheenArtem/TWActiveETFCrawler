@@ -73,9 +73,9 @@ jobs:
       # 的來源當天失敗,寫入仍有 18-20 檔(78-87%),70% 的門檻照樣跳過後備班次: 2026-10-27 ~ 11-26
       # 的 22 個交易日有 21 班被跳過,當天失敗的來源(安聯 11-09 頁面沒渲染、摩根 11-16 的 PCF
       # 晚發布)沒有第二次機會,那一天就永久缺資料。要調回去可設 repo 變數 SKIP_COVERAGE_PCT。
-      # 兆豐在 runner 上抓不到,由開發機的排程在主班次之後補進來(scripts/local_megafunds_job.ps1);
-      # 它補的列一樣有當天(UTC)的 created_at,所以開發機有補到、其他 25 檔主班次也都寫入時,
-      # 後備班次會被跳過;開發機沒補到的日子,後備班次照跑(兆豐那一檔仍然抓不到,無害)。
+      # 兆豐與國泰在 runner 上抓不到,由開發機的排程在主班次之後補進來(scripts/local_megafunds_job.ps1);
+      # 它補的列一樣有當天(UTC)的 created_at,所以開發機兩檔都有補到、其他 24 檔主班次也都寫入時,
+      # 後備班次會被跳過;開發機沒補到的日子,後備班次照跑(這兩檔仍然抓不到,無害)。
       #
       # 時區: 用 UTC。main.py 各 daily_update_* 用 datetime.now() 決定請求日期,
       # 在 runner 上就是 UTC;sqlite 的 CURRENT_TIMESTAMP 也是 UTC。三者同基準,
@@ -162,10 +162,10 @@ jobs:
       # 規模取自各投信的清單,來源改版時常常只有規模那一欄抓不到,持股不受影響,沒有這一項就沒人會發現。
       # STALE_IGNORE 兩種檢查共用;資料庫還沒有任何規模(剛上線)時不檢查。
       #
-      # 兆豐 00996A 在 runner 上抓不到(被 Akamai 依來源 IP 擋),改由開發機的 Windows 排程每天補
+      # 兆豐 00996A 與國泰 00400A 在 runner 上抓不到(被官網前面的 Akamai 擋),改由開發機的 Windows 排程每天補
       # (scripts/local_megafunds_job.ps1,見 .ai/guides/data-sources.md)。這一步因此也是那個排程的警報:
-      # 平常這裡看到的 00996A 落後 1 個交易日(排程在主班次之後才跑),開發機連續 3 個交易日沒補到,
-      # 班次就會變紅。開發機要長時間關機時,把 repo 變數 STALE_IGNORE 設成 00996A,回來再清掉。
+      # 平常這裡看到的這兩檔落後 1 個交易日(排程在主班次之後才跑),開發機連續 3 個交易日沒補到,
+      # 班次就會變紅。開發機要長時間關機時,把 repo 變數 STALE_IGNORE 設成 00996A,00400A(逗號分隔),回來再清掉。
       - name: Fail if a source has gone stale
         if: steps.guard.outputs.skip != 'true'
         env:

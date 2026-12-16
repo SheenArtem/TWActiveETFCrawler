@@ -8,17 +8,18 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import openpyxl
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
+from playwright.sync_api import Error as PlaywrightError
 
 from src.abfunds_scraper import ABFundsScraper
 from src.allianz_scraper import AllianzScraper
 from src.capital_scraper import CapitalScraper
-from src.cathay_scraper import CathayScraper
+from src.cathay_scraper import CathayRequestError, CathayScraper
 from src.ctbc_scraper import CTBCScraper
 from src.ezmoney_scraper import EZMoneyScraper
 from src.fhtrust_scraper import FHTrustScraper
@@ -274,15 +275,107 @@ class FileAndApiSourcesTest(unittest.TestCase):
         scraper = CathayScraper()
         scraper._random_delay = lambda: None
 
-        def get(url, **kwargs):
-            return Mock(json=lambda: assets if 'GetETFAssets' in url else stocks, raise_for_status=lambda: None)
+        def get_json(url):
+            return assets if 'GetETFAssets' in url else stocks
 
-        with patch.object(scraper.session, 'get', side_effect=get):
+        with patch.object(scraper, '_get_json', side_effect=get_json):
             same_day = scraper.get_etf_holdings('00400A', '2026-12-03')
             other_day = scraper.get_etf_holdings('00400A', '2026-12-04')
         self.assertEqual(same_day[0][FUND_NET_ASSETS_KEY], 31404560545)
         self.assertEqual([(r['stock_code'], r['shares'], r['date']) for r in other_day], [('2330', 1641000, '2026-12-04')])
         self.assertNotIn(FUND_NET_ASSETS_KEY, other_day[0])
+
+    def test_cathay_latest_data_date_is_the_assets_base_date(self):
+        # 2026-12-16 中午實抓：查當天（還沒發布）時，GetETFAssets 回的是前一個交易日 12/15 的資產
+        published = {'result': {'preDate': '2026/12/15', 'fundNav': '25,455,408,407',
+                                'fundOutstandingShares': '2,515,140,000', 'fundPerNav': '10.12'}, 'success': True}
+        saturday = {'result': None, 'returnCode': '4005', 'success': False, 'returnMessage': '查無資料'}
+        scraper = CathayScraper()
+        scraper._random_delay = lambda: None
+
+        with patch.object(scraper, '_get_json', return_value=published) as get_json:
+            self.assertEqual(scraper.get_latest_data_date('00400A', '2026-12-16'), '2026-12-15')
+        self.assertIn('GetETFAssets?FundCode=EA&SearchDate=2026-12-16', get_json.call_args.args[0])
+        with patch.object(scraper, '_get_json', return_value=saturday):
+            self.assertIsNone(scraper.get_latest_data_date('00400A', '2026-12-05'))
+        with patch.object(scraper, '_get_json', side_effect=CathayRequestError('HTTP 403')):  # 被前端擋：不往外丟
+            self.assertIsNone(scraper.get_latest_data_date('00400A', '2026-12-16'))
+
+    def test_cathay_backfill_can_tell_a_closed_day_from_no_answer(self):
+        # 本機回補只可以跳過休市的日子：兩支 API 都說「查無資料」（2026-12-16 實測 10-23 颱風休市）。
+        # 其他都算沒問到，要丟例外。每日班次（get_etf_holdings）照舊不往外丟，回空陣列或不帶規模的持股
+        stocks = {'result': [{'stockCode': '2330', 'stockName': '台積電', 'volumn': '1,641,000', 'weights': '12.26'}],
+                  'success': True}
+        assets = {'result': {'preDate': '2026/12/03', 'fundNav': '31,404,560,545',
+                             'fundOutstandingShares': '2,540,640,000', 'fundPerNav': '12.36'}, 'success': True}
+        day_before = {'result': {**assets['result'], 'preDate': '2026/12/02'}, 'success': True}
+        closed = {'result': None, 'returnCode': '4005', 'success': False, 'returnMessage': '查無資料'}
+        busy = {'result': None, 'success': False, 'returnMessage': '系統忙碌'}
+        empty = {'result': None, 'success': True}
+        blocked = CathayRequestError('HTTP 503')
+        scraper = CathayScraper()
+        scraper._random_delay = lambda: None
+
+        def ask(method, stock_answer, asset_answer):
+            def get_json(url):
+                answer = asset_answer if 'GetETFAssets' in url else stock_answer
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+
+            with patch.object(scraper, '_get_json', side_effect=get_json):
+                return getattr(scraper, method)('00400A', '2026-12-03')
+
+        confirmed = ask('get_confirmed_holdings', stocks, assets)
+        self.assertEqual(confirmed, ask('get_etf_holdings', stocks, assets))
+        self.assertEqual(confirmed[0][FUND_NET_ASSETS_KEY], 31404560545)
+        self.assertEqual(ask('get_confirmed_holdings', closed, closed), [])
+        self.assertNotIn(FUND_NET_ASSETS_KEY, ask('get_confirmed_holdings', stocks, day_before)[0])
+        for case, stock_answer, asset_answer, daily_rows in (
+                ('holdings request failed', blocked, assets, 0),
+                ('assets request failed', stocks, blocked, 1),
+                ('only the holdings API says no data', closed, assets, 0),
+                ('only the assets API says no data', stocks, closed, 1),
+                ('holdings: no data, assets: no answer', closed, blocked, 0),
+                ('both refused with another message', busy, busy, 0),
+                ('holdings API has no result', empty, assets, 0),
+                ('assets API has no result', stocks, empty, 1),
+                ('rows without stock codes', {'result': [{'stockCode': ''}], 'success': True}, assets, 0)):
+            with self.subTest(case=case):
+                with self.assertRaises(CathayRequestError):
+                    ask('get_confirmed_holdings', stock_answer, asset_answer)
+                self.assertEqual(len(ask('get_etf_holdings', stock_answer, asset_answer)), daily_rows)
+
+    def test_cathay_request_retries_only_what_may_recover(self):
+        timeout = PlaywrightError('APIRequestContext.get: Timeout 30000ms exceeded.\nCall log:\n  - GET')
+
+        def get_json(*answers):
+            """依序給 answers（(HTTP 狀態碼, 內容)，或連線時丟出的例外），回傳 (結果或例外, 實際送了幾次)。"""
+            client, manager = Mock(), MagicMock()
+            client.get.side_effect = [
+                answer if isinstance(answer, Exception)
+                else Mock(status=answer[0], ok=answer[0] == 200, json=Mock(side_effect=[answer[1]])) for answer in answers]
+            manager.__enter__.return_value.request.new_context.return_value = client
+            with patch('src.cathay_scraper.sync_playwright', return_value=manager), \
+                    patch('src.cathay_scraper.time.sleep'), patch('src.cathay_scraper.MAX_RETRIES', 2):
+                try:
+                    outcome = CathayScraper()._get_json('https://example.invalid/')
+                except CathayRequestError as e:
+                    outcome = e
+            client.dispose.assert_called_once_with()
+            return outcome, client.get.call_count
+
+        recovered = {'success': True}
+        for hiccup in timeout, (503, None):
+            with self.subTest(hiccup=hiccup):
+                self.assertEqual(get_json(hiccup, (200, recovered)), (recovered, 2))
+        for answers, sent in (([timeout] * 3, 3), ([(503, None)] * 3, 3), ([(403, None)], 1), ([(404, None)], 1),
+                              ([(200, ValueError('not JSON'))], 1), ([(200, ['not an object'])], 1)):
+            with self.subTest(answers=answers):
+                outcome, count = get_json(*answers)
+                self.assertIsInstance(outcome, CathayRequestError)
+                self.assertEqual(count, sent)
+                self.assertNotIn('\n', str(outcome))  # 會寫進排程的紀錄，只留一行
 
     def test_ezmoney_excel_header(self):
         layout = [['資料日期：115/12/04', None, None, None], [None] * 4, ['基金資產', None, None, None],

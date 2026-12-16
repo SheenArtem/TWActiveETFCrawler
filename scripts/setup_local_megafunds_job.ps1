@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-在這台電腦建立「每天補兆豐 00996A」的專用 clone 與 Windows 排程。重複執行是安全的。
+在這台電腦建立「每天補兆豐 00996A 與國泰 00400A」的專用 clone 與 Windows 排程。重複執行是安全的。
 
 .DESCRIPTION
 建立的東西：
@@ -23,7 +23,7 @@
 
 .PARAMETER At
 每天幾點跑（本機時間），多個時間用逗號分隔。預設 19:10,22:10：主班次（18:25）跑完之後；
-第二次是兆豐當天的清單晚發布、或第一次沒成功時的補跑，已經補過就什麼都不做。
+第二次是來源當天的清單晚發布、或第一次沒成功時的補跑，已經補過就什麼都不做。
 
 .PARAMETER SkipTask
 只建立專用 clone，不註冊排程。
@@ -74,7 +74,7 @@ if (-not $SkipTask) {
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
         -ExecutionTimeLimit (New-TimeSpan -Hours 3) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $triggers -Settings $settings -Force `
-        -Description '每天從這台電腦補兆豐 00996A 的持股並推上 TWActiveETFCrawler 的 main（GitHub runner 被兆豐前端擋）' | Out-Null
+        -Description '每天從這台電腦補兆豐 00996A 與國泰 00400A 的持股並推上 TWActiveETFCrawler 的 main（GitHub runner 被這兩家的官網前端擋）' | Out-Null
 }
 
 Write-Host "專用 clone：$repoDir"
