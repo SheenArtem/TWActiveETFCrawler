@@ -12,9 +12,12 @@ WebForms，預設顯示清單裡的第一檔基金，要換基金必須帶 `__VI
 日期欄位語意（2026-08-09 實測，與台新完全同款）：
 - 頁面把持股基準日黏在金額欄位的文字前面：「YYYY/MM/DD 每基數實際申購總價金(元)」，
   以「日期＋每基數」為錨（台新是同一種樣態，見 tsit_scraper）。
-- 頁面最顯眼的「查詢日期」是 **PCF 適用日（下一營業日）**，**勿用**。實測預設值
+- 頁面最顯眼的「查詢日期」是 **PCF 適用日（下一營業日）**，**不可以當成資料日期**。實測預設值
   2026/08/10，而該份清單的基準日是 2026/08/07；把 `qdt` 指定成 2026/08/07 查詢時，
   基準日會變成 2026/08/06，可證實「查詢日期」與資料日期整整差一個交易日。
+- 清單的標題是「YYYY/MM/DD 現金 申購買回清單公告」，前面的日期也是適用日。`qdt` 那天沒有清單時（2026-12-17
+  實測週末、補假、颱風當天、還沒發布的日子，共 9 個日期）照樣回 200、基金也對，但標題沒有日期、股票表
+  只有表頭。颱風與連假之後的第一份清單，基準日是休市前最後一個開盤日（10/27 那份是 10/22，07/13 那份是 07/09）。
 """
 
 import re
@@ -38,6 +41,10 @@ MEGA_ETF_CODES = {
     # 兆豐旗下其他主動式 ETF 之後可直接在此加入；value 取自該頁 fund_id 選項，
     # 必須用基金全名核對，不要掃號猜。
 }
+
+
+class MegaFundsRequestError(Exception):
+    """兆豐的頁面沒有答出指定基準日的清單：連不上、被擋、頁面改版，或日期對不上。"""
 
 
 class MegaFundsScraper:
@@ -90,38 +97,61 @@ class MegaFundsScraper:
 
         return holdings
 
-    def get_holdings_for_data_date(self, etf_code: str, data_date: str) -> List[Dict[str, Any]]:
+    def get_holdings_for_data_date(self, etf_code: str, data_date: str, previous_date: str,
+                                   latest_date: str) -> List[Dict[str, Any]]:
         """取指定持股基準日的清單（回補用，見 scripts/backfill_megafunds.py）
 
-        頁面的「查詢日期」（`qdt`）是 PCF 適用日，所以要拿基準日 D 的持股，得查 D 的下一個交易日。
-        頁面自己標的基準日不等於 data_date 時回空串列：寧可缺一天，也不把別天的內容寫成這一天。
+        頁面的「查詢日期」（`qdt`）是 PCF 適用日：基準日 D 的持股，在 D 之後第一個開盤日適用的那份清單裡。
+
+        回空串列只有一個意思：D 那天沒有開盤。依據是 D 之後的第一份清單，基準日還是 previous_date，中間沒有
+        別的資料日。其他拿不到的情況（連不上、被擋、頁面改版、日期對不上）一律丟 MegaFundsRequestError：
+        回補會跳過沒有開盤的日子，跳過的日子之後不會再回頭補。
 
         Args:
             etf_code: ETF 代碼（例如 00996A）
             data_date: 持股基準日 (YYYY-MM-DD)
+            previous_date: data_date 之前，最後一個已經有持股的日子
+            latest_date: 來源已經發布到的最新基準日（晚於 data_date）
 
         Returns:
-            List[Dict]: 持股明細列表（每列的 date 都是 data_date、source_dated=True）；拿不到時為空
+            List[Dict]: 持股明細列表（每列的 date 都是 data_date、source_dated=True）；那天沒有開盤時為空
         """
-        fund_id = MEGA_ETF_CODES.get(etf_code)
-        if not fund_id:
-            logger.error(f"Mega: unknown ETF code {etf_code} (not in MEGA_ETF_CODES)")
+        soup = self._first_list_after(etf_code, data_date, latest_date)
+        base_date, source_dated = self._extract_data_date(soup, data_date)
+        if not source_dated:
+            raise MegaFundsRequestError(f"the first list after {data_date} does not show one data date")
+        if base_date == previous_date:
             return []
-
-        applicable = next_trading_day(date_type.fromisoformat(data_date)).strftime('%Y/%m/%d')
-        soup = self._fetch_fund_page(etf_code, fund_id, qdt=applicable)
-        if soup is None:
-            return []
-
-        actual_date, source_dated = self._extract_data_date(soup, data_date)
-        if not source_dated or actual_date != data_date:
-            logger.warning(
-                f"Mega: qdt={applicable} returned data date {actual_date} "
-                f"(source_dated={source_dated}), expected {data_date}; nothing returned for {etf_code}"
-            )
-            return []
-        holdings = self._parse_html_table(soup, actual_date, etf_code, True)
+        if base_date != data_date:
+            raise MegaFundsRequestError(
+                f"the first list after {data_date} is based on {base_date}, expected {data_date} or {previous_date}")
+        holdings = self._parse_html_table(soup, data_date, etf_code, True)
+        if not holdings:
+            raise MegaFundsRequestError(f"the list based on {data_date} has no stock rows")
         return attach_fund_net_assets(holdings, f"Mega {etf_code}", lambda: self._parse_fund_net_assets(soup))
+
+    def _first_list_after(self, etf_code: str, data_date: str, latest_date: str) -> BeautifulSoup:
+        """data_date 之後第一份清單的頁面；沒找到，或頁面答的不是問的那一天，就丟 MegaFundsRequestError。
+
+        從下一個交易日問起。那個適用日沒有清單（臨時休市，交易日曆還沒補）就再往後一個交易日，最多問到
+        latest_date：那天確定有開盤，所以這份清單最晚就是那一天適用。
+        """
+        day = next_trading_day(date_type.fromisoformat(data_date))
+        while day.isoformat() <= latest_date:
+            qdt = day.strftime('%Y/%m/%d')
+            try:
+                soup = self._fetch_fund_page(etf_code, MEGA_ETF_CODES[etf_code], qdt=qdt)
+            except requests.RequestException as e:
+                raise MegaFundsRequestError(f"qdt={qdt}: {type(e).__name__}: {e}") from e
+            if soup is None:
+                raise MegaFundsRequestError(f"qdt={qdt}: no usable page, see the error logged above")
+            shown = self._applicable_date(soup)
+            if shown == qdt:
+                return soup
+            if shown != '':
+                raise MegaFundsRequestError(f"qdt={qdt}: the page shows applicable date {shown}")
+            day = next_trading_day(day)
+        raise MegaFundsRequestError(f"no list is applicable after {data_date}, up to {latest_date}")
 
     def _fetch_fund_page(self, etf_code: str, fund_id: str, qdt: str = '') -> Optional[BeautifulSoup]:
         """GET 取 VIEWSTATE，再 POST 切換到指定基金
@@ -209,6 +239,21 @@ class MegaFundsScraper:
         if actual != fallback:
             logger.info(f"Mega data date from page: {actual} (requested {fallback})")
         return actual, True
+
+    @staticmethod
+    def _applicable_date(soup: BeautifulSoup) -> Optional[str]:
+        """
+        這份清單的 PCF 適用日（YYYY/MM/DD）：標題「2026/10/27 現金 申購買回清單公告」前面的日期。
+        只用來確認頁面答的是問的那一天，不可以當成資料日期。
+
+        Returns:
+            適用日；那一天沒有清單時標題沒有日期，回空字串；連標題都沒有（頁面改版）回 None
+        """
+        title = soup.find(class_='announcement-title')
+        if title is None:
+            return None
+        found = re.search(r'20\d{2}/\d{1,2}/\d{1,2}', title.get_text())
+        return found.group() if found else ''
 
     @staticmethod
     def _parse_fund_net_assets(soup: BeautifulSoup):

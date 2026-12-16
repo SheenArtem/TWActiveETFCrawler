@@ -23,7 +23,8 @@ scraper 會把前一交易日的內容寫成當日。防護應在寫入層擋下
     基金規模沒跟上持股時同樣要失敗
 12. 沒有新資料的 ETF 在報表列入 stale_etfs，保留持股日期及落後交易日數。
 13. 只重生指定 ETF 的歷史報表（scripts/pinned_reports.py）：其他 ETF 固定在發布當時的資料日期
-14. 本機回補兆豐（scripts/backfill_megafunds.py）：歷史查詢的日期換算、只補缺的交易日、補完重生報表
+14. 本機回補兆豐（scripts/backfill_megafunds.py）：歷史查詢的日期換算、只補缺的交易日、補完重生報表；
+    只有來源證明沒有開盤的日子可以跳過，沒問到的日子要停下來、下一次接著補
 15. scraper 的列篩選以 market_of() 判定股票代號：非 4 位數的台股代號與海外代號照收，
     表頭、合計、期貨與選擇權列排除
 16. 除權調整的判定跨 ETF：事後補進另一家投信的 ETF 重生時，其他 ETF 的列改判為除權調整、照常寫回；
@@ -1303,6 +1304,24 @@ def read_report(docs, date):
     return json.loads((docs / f"data_{date}.json").read_text(encoding="utf-8"))
 
 
+def backfill_command_line(backfill, outcome):
+    """
+    以 outcome（run() 的結果，或要丟出去的例外）跑一次本機回補腳本 backfill 的命令列。
+    回傳 (結束碼, 結果檔內容或 None, 紀錄檔內容)。
+    """
+    from unittest.mock import patch
+
+    from loguru import logger
+
+    with tempfile.TemporaryDirectory() as tmp, patch.object(backfill, "run", side_effect=[outcome]):
+        result_file, log_file = Path(tmp) / "result.json", Path(tmp) / "log.txt"
+        code = backfill.main(["--result-file", str(result_file), "--log-file", str(log_file)])
+        logger.remove()  # main() 換過 loguru 的輸出：關掉紀錄檔，恢復預設
+        logger.add(sys.stderr)
+        written = json.loads(result_file.read_text(encoding="utf-8")) if result_file.exists() else None
+        return code, written, log_file.read_text(encoding="utf-8")
+
+
 def check_pinned_regeneration():
     """
     scripts/pinned_reports.py：事後補進某一檔的持股時，只有那一檔用新資料重生報表。
@@ -1726,14 +1745,19 @@ def check_megafunds_local_backfill():
     """
     本機回補兆豐（scripts/backfill_megafunds.py）與它用到的歷史查詢、交易日換算。
 
-    兆豐的 `qdt` 是 PCF 適用日＝持股基準日的下一個交易日，查錯一天就把別天的持股寫成這一天。
-    這裡不連網：頁面與 scraper 都用替身，確認查詢日期跨假日也算對、頁面標的基準日不符就不收、
-    回補只補缺的交易日、補完重生的是已發布的那幾份報表。
+    兆豐的 `qdt` 是 PCF 適用日：基準日 D 的持股在 D 之後第一個開盤日的清單裡，查錯一天就把別天的持股寫成這一天。
+    只有來源證明沒有開盤的日子（之後第一份清單的基準日還是前一個資料日）可以跳過；其他拿不到的日子要停下來，
+    它和後面的都留到下一次。
+    這裡不連網：頁面與 scraper 都用替身，確認查詢日期跨假日也算對、分得出沒有開盤與沒問到、只補缺的交易日、
+    補完重生的是已發布的那幾份報表。
     """
     from datetime import date
+    from unittest.mock import patch
 
+    import requests
     from bs4 import BeautifulSoup
-    from src.megafunds_scraper import MegaFundsScraper
+
+    from src.megafunds_scraper import MegaFundsRequestError, MegaFundsScraper
     from src.trading_calendar import next_trading_day, trading_days_between
 
     check("下一個交易日：跳過週末與連假（09-24 -> 09-29，11-27 週五 -> 11-30）",
@@ -1746,48 +1770,92 @@ def check_megafunds_local_backfill():
           and trading_days_between(date(2026, 11, 27), date(2026, 11, 27)) == 0
           and trading_days_between(date(2026, 11, 27), date(2026, 11, 20)) == 0)
 
-    def page(data_date):
+    def page(applicable, base_date, stock='<tr><td>2330</td><td>台積電</td><td>179,000</td><td>9.95%</td></tr>'):
+        """適用日 applicable 的清單：標題前面是適用日，「每基數」前面是基準日"""
         return BeautifulSoup(
-            f'<p>查詢日期 2026/09/29 {data_date} 每基數實際申購總價金(元) TWD$ 6,654,001</p>'
+            f'<p>查詢日期</p><h3 class="announcement-title">{applicable} 現金 申購買回清單公告</h3>'
+            f'<div>{base_date} 每基數實際申購總價金(元)</div><div>TWD$ 6,654,001</div>'
             '<table class="table-stock">'
             '<tr><td>股票代號</td><td>股票名稱</td><td>股數</td><td>持股權重</td></tr>'
-            '<tr><td>2330</td><td>台積電</td><td>179,000</td><td>9.95%</td></tr></table>', 'html.parser')
+            f'{stock}</table>', 'html.parser')
 
+    # 那個適用日沒有清單：標題沒有日期、股票表只有表頭（2026-12-17 實測週末、補假、颱風當天、還沒發布的日子）
+    nothing = BeautifulSoup(
+        '<p>查詢日期</p><h3 class="announcement-title">申購買回清單公告</h3><table class="table-stock">'
+        '<tr><td>股票代號</td><td>股票名稱</td><td>股數</td><td>持股權重</td></tr></table>', 'html.parser')
     scraper = MegaFundsScraper()
-    asked = []
 
-    def fake_fetch(pages):
+    def query(data_date, previous_date, latest_date, pages):
+        """pages 是 {適用日: 頁面、None（拿不到）或要丟出去的例外}。回傳 (每列的日期／標記／股數或例外, 問過的適用日)"""
+        asked = []
+
         def fetch(etf_code, fund_id, qdt=''):
             asked.append(qdt)
-            return pages.get(qdt)
-        return fetch
+            if isinstance(pages[qdt], Exception):
+                raise pages[qdt]
+            return pages[qdt]
 
-    scraper._fetch_fund_page = fake_fetch({"2026/09/29": page("2026/09/24")})
-    got = scraper.get_holdings_for_data_date("00996A", "2026-09-24")
+        scraper._fetch_fund_page = fetch
+        try:
+            got = scraper.get_holdings_for_data_date("00996A", data_date, previous_date, latest_date)
+        except MegaFundsRequestError as e:
+            return e, asked
+        return [(r["date"], r["source_dated"], r["shares"]) for r in got], asked
+
+    answer, asked = query("2026-09-24", "2026-09-23", "2026-09-30", {"2026/09/29": page("2026/09/29", "2026/09/24")})
     check("歷史查詢：基準日 09-24 要查 qdt=2026/09/29（中秋連假後的第一個交易日）",
-          asked == ["2026/09/29"] and len(got) == 1 and got[0]["date"] == "2026-09-24"
-          and got[0]["source_dated"] is True and got[0]["shares"] == 179000, f"qdt={asked} rows={got}")
-    scraper._fetch_fund_page = fake_fetch({"2026/09/24": page("2026/09/22")})
-    check("歷史查詢：頁面標的基準日不是要的那一天 -> 回空，不把別天的內容寫成這一天",
-          scraper.get_holdings_for_data_date("00996A", "2026-09-23") == [])
-    scraper._fetch_fund_page = fake_fetch({})
-    check("歷史查詢：頁面拿不到 -> 回空", scraper.get_holdings_for_data_date("00996A", "2026-09-23") == [])
+          asked == ["2026/09/29"] and answer == [("2026-09-24", True, 179000)], f"qdt={asked} {answer}")
+    answer, asked = query("2026-12-02", "2026-12-01", "2026-12-03", {"2026/12/03": page("2026/12/03", "2026/12/01")})
+    check("歷史查詢：之後第一份清單的基準日還是前一個資料日 -> 那天沒有開盤，回空",
+          asked == ["2026/12/03"] and answer == [], f"qdt={asked} {answer}")
+    typhoon = {"2026/12/02": nothing, "2026/12/03": nothing, "2026/12/04": page("2026/12/04", "2026/12/01")}
+    first = query("2026-12-02", "2026-12-01", "2026-12-04", typhoon)
+    second = query("2026-12-03", "2026-12-01", "2026-12-04", typhoon)
+    check("歷史查詢：連兩天臨時休市、交易日曆還沒補：隔天沒有清單就再往後找，兩天都看得出沒有開盤",
+          first == ([], ["2026/12/03", "2026/12/04"]) and second == ([], ["2026/12/04"]), f"{first} {second}")
+    answer, asked = query("2026-12-01", "2026-11-30", "2026-12-04", typhoon)
+    check("歷史查詢：休市前最後一個開盤日，清單掛在休市後的第一個開盤日 -> 一樣拿得到",
+          asked == list(typhoon) and answer == [("2026-12-01", True, 179000)], f"qdt={asked} {answer}")
+    unanswered = {
+        "頁面打不開，或沒有切到這檔基金": {"2026/12/02": None},
+        "連線逾時": {"2026/12/02": requests.ConnectTimeout("timed out")},
+        "清單標題不見了（頁面改版）": {"2026/12/02": BeautifulSoup("<p>系統維護中</p>", "html.parser")},
+        "頁面答的是別的適用日": {"2026/12/02": page("2026/12/01", "2026/11/30")},
+        "同一份清單有兩個基準日": {"2026/12/02": page("2026/12/02", "2026/11/30 每基數申購總價金差異額(元) 2026/12/01")},
+        "基準日比要的那一天晚（那天的清單不見了）": {"2026/12/02": nothing, "2026/12/03": page("2026/12/03", "2026/12/02")},
+        "基準日比前一個資料日還早": {"2026/12/02": page("2026/12/02", "2026/11/27")},
+        "日期都對，但沒有股票": {"2026/12/02": page("2026/12/02", "2026/12/01", stock="")},
+        "問到來源最新的那一天都沒有清單": {"2026/12/02": nothing, "2026/12/03": nothing},
+    }
+    wrong = []
+    for reason, pages in unanswered.items():
+        answer, asked = query("2026-12-01", "2026-11-30", "2026-12-03", pages)
+        if not isinstance(answer, MegaFundsRequestError) or asked != list(pages):
+            wrong.append(f"{reason}：qdt={asked} {answer}")
+    check("歷史查詢：其他拿不到的情況一律丟例外，不可以回空（回空＝沒有開盤，會被跳過、之後不再補）",
+          not wrong, f"{wrong}")
 
     backfill = load_script("backfill_megafunds")
+    before, both = ["2026-11-26", "2026-11-27"], ["2026-11-30", "2026-12-01"]
 
     class FakeMega:
-        """替身：latest 是最新一份清單的 (基準日, 持股)，history 是 {基準日: 持股}"""
+        """
+        替身：latest 是最新一份清單的 (基準日, 持股)；history 是 {基準日: 持股}，沒列的日子＝沒有開盤；
+        unanswered 是 {沒問到的日子: 要丟出去的例外}
+        """
 
-        def __init__(self, latest, history):
-            self.latest, self.history, self.asked = latest, history, []
+        def __init__(self, latest, history, unanswered=None):
+            self.latest, self.history, self.unanswered = latest, history, unanswered or {}
+            self.asked = []
 
         def get_etf_holdings(self, etf_code, request_date):
             return rows_sd(etf_code, self.latest[0], self.latest[1]) if self.latest else []
 
-        def get_holdings_for_data_date(self, etf_code, data_date):
-            self.asked.append(data_date)
-            items = self.history.get(data_date)
-            return rows_sd(etf_code, data_date, items) if items else []
+        def get_holdings_for_data_date(self, etf_code, data_date, previous_date, latest_date):
+            self.asked.append((data_date, previous_date, latest_date))
+            if data_date in self.unanswered:
+                raise self.unanswered[data_date]
+            return rows_sd(etf_code, data_date, self.history.get(data_date) or [])
 
     def run(scraper_, scenario, today=date(2026, 12, 1), **kwargs):
         _, _, db_path, docs, reports, _ = scenario
@@ -1803,14 +1871,13 @@ def check_megafunds_local_backfill():
     mega = FakeMega(("2026-12-01", DAY3), {"2026-11-30": DAY1})
     dry, _ = run(mega, scenario, dry_run=True)
     check("試跑：列出要補的日子、什麼都不寫",
-          dry["ok"] and dry["inserted"] == [] and mega_dates(scenario) == ["2026-11-26", "2026-11-27"], f"{dry}")
+          dry["ok"] and dry["inserted"] == [] and mega_dates(scenario) == before, f"{dry}")
     mega.asked.clear()
     result, said = run(mega, scenario)
     docs = scenario[3]
     check("回補：補上 DB 最後一天之後到來源最新日的每個交易日，最新那天不重複查",
-          result["ok"] and result["inserted"] == ["2026-11-30", "2026-12-01"] and result["missing"] == []
-          and mega.asked == ["2026-11-30"]
-          and mega_dates(scenario) == ["2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01"],
+          result["ok"] and result["inserted"] == both and result["missing"] == [] and result["waiting"] == []
+          and mega.asked == [("2026-11-30", "2026-11-27", "2026-12-01")] and mega_dates(scenario) == before + both,
           f"{result} asked={mega.asked}")
     latest_report = read_report(docs, "2026-12-01")
     check("回補後只重生受影響的已發布報表（11-30、12-01），00996A 的變動列出、不再標沒有新資料",
@@ -1827,17 +1894,57 @@ def check_megafunds_local_backfill():
     scenario = published_stale_scenario()
     result, _ = run(FakeMega(None, {}), scenario)
     check("抓不到最新一份清單 -> 失敗，什麼都不寫",
-          not result["ok"] and mega_dates(scenario) == ["2026-11-26", "2026-11-27"], f"{result}")
+          not result["ok"] and mega_dates(scenario) == before, f"{result}")
     result, _ = run(FakeMega(("2026-12-02", DAY3), {}), scenario)
     check("頁面標的基準日晚於最近一個交易日 -> 失敗，什麼都不寫",
-          not result["ok"] and mega_dates(scenario) == ["2026-11-26", "2026-11-27"], f"{result}")
+          not result["ok"] and mega_dates(scenario) == before, f"{result}")
     result, _ = run(FakeMega(("2026-12-01", DAY3), {"2026-11-30": DAY1}), scenario, max_days=1)
     check("要補的天數超過上限 -> 失敗，什麼都不寫",
-          not result["ok"] and mega_dates(scenario) == ["2026-11-26", "2026-11-27"], f"{result}")
-    result, _ = run(FakeMega(("2026-12-01", DAY3), {}), scenario)
-    check("中間有一天來源查不到：補得到的照補，結果標失敗並列出缺的日子",
-          not result["ok"] and result["inserted"] == ["2026-12-01"] and result["missing"] == ["2026-11-30"]
-          and mega_dates(scenario) == ["2026-11-26", "2026-11-27", "2026-12-01"], f"{result}")
+          not result["ok"] and mega_dates(scenario) == before, f"{result}")
+    flaky = FakeMega(("2026-12-01", DAY3), {"2026-11-30": DAY1},
+                     unanswered={"2026-11-30": MegaFundsRequestError("timed out")})
+    result, said = run(flaky, scenario)
+    check("中間有一天沒問到：停在那一天，後面的（連已經抓到的最新一天）也先不寫——先寫了後面的，這一天就再也不會補",
+          not result["ok"] and result["inserted"] == [] and result["missing"] == [] and result["waiting"] == both
+          and mega_dates(scenario) == before and "下一次從 2026-11-30 接著補" in said[-1], f"{result}")
+    flaky.unanswered = {}
+    result, _ = run(flaky, scenario)
+    check("下一次執行從那一天接著補，兩天都補上",
+          result["ok"] and result["inserted"] == both and result["waiting"] == []
+          and mega_dates(scenario) == before + both, f"{result}")
+
+    scenario = published_stale_scenario()
+    flaky = FakeMega(("2026-12-02", DAY1), {"2026-11-30": DAY1}, unanswered={"2026-12-01": RuntimeError("a bug")})
+    result, _ = run(flaky, scenario, today=date(2026, 12, 2))
+    check("後面的日子才沒問到（沒料到的錯也算）：前面問到的照寫、報表照樣重生，那一天和之後的留到下一次",
+          not result["ok"] and result["inserted"] == ["2026-11-30"] and result["waiting"] == ["2026-12-01", "2026-12-02"]
+          and [r["status"] for r in result["reports"]] == ["written"] * 2
+          and flaky.asked == [("2026-11-30", "2026-11-27", "2026-12-02"), ("2026-12-01", "2026-11-30", "2026-12-02")]
+          and mega_dates(scenario) == before + ["2026-11-30"], f"{result} asked={flaky.asked}")
+    with patch.object(backfill.pinned_reports, "regenerate", return_value=[
+            {"date": "2026-11-30", "status": "failed", "notes": [], "problems": ["trial"]}]):
+        result, _ = run(flaky, published_stale_scenario(), today=date(2026, 12, 2))
+    check("有日子沒補到、又有報表沒通過核對：訊息兩件事都講（commit 訊息只帶得到這一句）",
+          not result["ok"] and "還沒補到 ['2026-12-01', '2026-12-02']" in result["message"]
+          and "報表沒通過核對" in result["message"], f"{result}")
+
+    scenario = published_stale_scenario()
+    closed = FakeMega(("2026-12-02", DAY3), {})
+    result, _ = run(closed, scenario, today=date(2026, 12, 2))
+    check("連兩天沒有開盤（臨時休市、日曆還沒補）：只跳過那兩天，後面的照補，結果標失敗並列出跳過的日子",
+          not result["ok"] and result["inserted"] == ["2026-12-02"] and result["missing"] == both
+          and result["waiting"] == [] and f"沒有開盤、跳過的日子：{both}" in result["message"]
+          and closed.asked == [("2026-11-30", "2026-11-27", "2026-12-02"), ("2026-12-01", "2026-11-27", "2026-12-02")]
+          and mega_dates(scenario) == before + ["2026-12-02"], f"{result} asked={closed.asked}")
+
+    done = {"ok": True, "inserted": both, "waiting": [], "message": "已補"}
+    partly = {"ok": False, "inserted": [], "waiting": both, "message": "還沒補到"}
+    outcomes = [backfill_command_line(backfill, done)[:2], backfill_command_line(backfill, partly)[:2]]
+    check("命令列：補完結束碼 0、沒補完 1，兩種都把結果寫進結果檔",
+          outcomes == [(0, done), (1, partly)], f"{outcomes}")
+    code, written, logged = backfill_command_line(backfill, RuntimeError("disk full"))
+    check("中途當掉：結束碼 1、沒有結果檔（排程不提交），錯誤原因留在排程會印出來的紀錄檔",
+          code == 1 and written is None and "RuntimeError: disk full" in logged, logged[-200:])
 
 
 def check_cathay_local_backfill():
@@ -1853,8 +1960,6 @@ def check_cathay_local_backfill():
     """
     from datetime import date
     from unittest.mock import patch
-
-    from loguru import logger
 
     from src.fund_net_assets import FUND_NET_ASSETS_KEY
 
@@ -2021,22 +2126,12 @@ def check_cathay_local_backfill():
     check("前一天被防護擋下、後一天又沒問到：兩天都列在還沒補到的日子裡",
           not result["ok"] and result["inserted"] == [] and result["waiting"] == both, f"{result}")
 
-    def command_line(outcome):
-        """以 outcome（run() 的結果，或要丟出去的例外）跑一次命令列，回傳 (結束碼, 結果檔內容或 None, 紀錄檔內容)"""
-        with tempfile.TemporaryDirectory() as tmp, patch.object(backfill, "run", side_effect=[outcome]):
-            result_file, log_file = Path(tmp) / "result.json", Path(tmp) / "log.txt"
-            code = backfill.main(["--result-file", str(result_file), "--log-file", str(log_file)])
-            logger.remove()  # main() 換過 loguru 的輸出：關掉紀錄檔，恢復預設
-            logger.add(sys.stderr)
-            written = json.loads(result_file.read_text(encoding="utf-8")) if result_file.exists() else None
-            return code, written, log_file.read_text(encoding="utf-8")
-
     done = {"ok": True, "inserted": both, "waiting": [], "message": "已補"}
     partly = {"ok": False, "inserted": [], "waiting": both, "message": "還沒補到"}
-    outcomes = [command_line(done)[:2], command_line(partly)[:2]]
+    outcomes = [backfill_command_line(backfill, done)[:2], backfill_command_line(backfill, partly)[:2]]
     check("命令列：補完結束碼 0、沒補完 1，兩種都把結果寫進結果檔",
           outcomes == [(0, done), (1, partly)], f"{outcomes}")
-    code, written, logged = command_line(RuntimeError("disk full"))
+    code, written, logged = backfill_command_line(backfill, RuntimeError("disk full"))
     check("中途當掉：結束碼 1、沒有結果檔（排程不提交），錯誤原因留在排程會印出來的紀錄檔",
           code == 1 and written is None and "RuntimeError: disk full" in logged, logged[-200:])
 
