@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-本機排程：從這台電腦補 GitHub runner 抓不到的來源（兆豐 00996A、國泰 00400A）的持股，重生受影響的報表，推上 main；順便維護本機的持股封存檔。
+本機排程：從這台電腦補 GitHub runner 抓不到的來源（兆豐 00996A、國泰 00400A）的持股，重生受影響的報表，推上 main；順便維護本機的持股封存檔，晚上那一次再觸發每日班次的後備班次。
 
 .DESCRIPTION
 GitHub runner 被兆豐與國泰前端的 Akamai 依來源網路擋，每日班次抓不到 00996A 與 00400A；台灣的一般網路正常。
@@ -9,12 +9,22 @@ GitHub runner 被兆豐與國泰前端的 Akamai 依來源網路擋，每日班�
 
   等每日班次結束 -> 同步到 origin/main -> 封存（python scripts/archive_holdings.py prune）
   -> python scripts/backfill_megafunds.py -> python scripts/backfill_cathay.py -> 有變更就 commit -> push
+  -> 台北 21:00 以後的那一次：觸發後備班次
 
 兩支回補腳本各補各的：其中一支回報失敗時，另一支補到的照樣 commit、push，最後的結束碼是 1。
 
 封存是附帶的工作：本機封存檔（$ArchiveDir\etf_holdings_archive.db）同步成 repo 資料庫的超集合；repo 資料庫超過保留範圍時，
 較早的列先確認封存檔裡有一模一樣的一列才刪（大多數日子不需要清，資料庫不變）。封存失敗不擋回補的 commit 與 push，
 只讓最後的結束碼變成 1。規則見 .ai/guides/data-archive.md。
+
+觸發後備班次也是附帶的工作。每日班次（Daily ETF Scraper）有來源沒抓到時，要靠當晚的後備班次再試一次；
+GitHub 的 schedule 常常晚十幾個小時才產生事件，當晚等於沒有後備。所以由這支在自己的回補做完之後，用 gh 對
+daily-scraper.yml 送一次 workflow_dispatch（mode=backup）：
+- 只在 UTC 13:00 以後（台北 21:00 以後）觸發，也就是每天 22:10 那一次；19:10 那一次不觸發。
+- 一個 UTC 日最多觸發一次：觸發成功的日期記在紀錄目錄的 last-backup-dispatch.txt。
+- 這一次有沒有補到資料、回補有沒有失敗都觸發；要不要重抓由工作流程的守衛決定（見 .ai/guides/date-alignment.md）。
+- -NoPush 與 -NoDispatch 不觸發；防呆檢查沒過、或另一份回補正在跑而提早結束時也不觸發。
+- 觸發失敗只記下來、讓最後的結束碼變成 1；日期不記，同一個 UTC 日再跑一次（手動，或排了更晚的時間）還會再試。
 
 專用 clone 與排程由 scripts/setup_local_megafunds_job.ps1 建立。紀錄寫在專用 clone 旁邊的 logs 目錄。
 做法與維護方式見 .ai/guides/data-sources.md「兆豐：GitHub runner 被 Akamai 依來源 IP 擋」與「國泰：API 被 Akamai 擋」。
@@ -26,13 +36,13 @@ GitHub runner 被兆豐與國泰前端的 Akamai 依來源網路擋，每日班�
 - push 被拒（中間有人先推了）就重新同步、整個重做，最多三次。
 - 同一時間只跑一份；憑證過期時直接失敗，不跳出登入視窗卡住。
 
-結束碼：0 = 補完並推上去，或沒有要補的；1 = 失敗（原因在紀錄檔最後幾行）。封存失敗過也是 1（回補照常 commit、push）。
+結束碼：0 = 補完並推上去，或沒有要補的；1 = 失敗（原因在紀錄檔最後幾行）。封存失敗過、觸發後備班次失敗也是 1（回補照常 commit、push）。
 
 .PARAMETER RepoDir
 專用 clone 的位置。
 
 .PARAMETER NoPush
-只做到 commit，不 push（測試用）。
+只做到 commit，不 push，也不觸發後備班次（測試用）。
 
 .PARAMETER ArchiveDir
 本機封存檔 etf_holdings_archive.db 所在的目錄（不存在時第一次封存會建立）。
@@ -42,13 +52,17 @@ repo 資料庫保留最近幾個日曆天；0 = 用 scripts/archive_holdings.py 
 
 .PARAMETER NoArchive
 整段跳過封存：不同步封存檔，也不清 repo 資料庫。
+
+.PARAMETER NoDispatch
+不觸發後備班次。
 #>
 param(
     [string]$RepoDir = (Join-Path $env:LOCALAPPDATA 'TWActiveETFCrawler\megafill\repo'),
     [switch]$NoPush,
     [string]$ArchiveDir = (Join-Path $env:LOCALAPPDATA 'TWActiveETFCrawler\archive'),
     [int]$KeepDays = 0,
-    [switch]$NoArchive
+    [switch]$NoArchive,
+    [switch]$NoDispatch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,6 +108,7 @@ $mutex = [System.Threading.Mutex]::new($false, 'Local\TWActiveETFCrawler-MegaBac
 $exitCode = 1
 $haveLock = $false
 $archiveFailure = $null   # 封存失敗過就記下原因：不擋回補，但最後的結束碼是 1
+$canDispatch = $false     # 下面兩項防呆檢查（專用 clone、origin）都過了才是 $true：沒過的環境不可以觸發後備班次
 try {
     try { $haveLock = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $haveLock = $true }
     if (-not $haveLock) {
@@ -106,6 +121,7 @@ try {
     }
     $origin = (Invoke-Git remote get-url origin | Select-Object -First 1)
     if ("$origin" -notmatch 'SheenArtem[/\\]TWActiveETFCrawler(\.git)?$') { throw "origin 不是本專案：$origin" }
+    $canDispatch = $true
     $python = if ($env:MEGAFILL_PYTHON) { $env:MEGAFILL_PYTHON } else { (Get-Command python -ErrorAction Stop).Source }
     # 這台電腦代補的來源，照順序跑。回補腳本的介面都一樣：--result-file、--log-file；
     # 結果檔有 inserted（補了哪幾天）、missing（補不到的日子）與 message
@@ -263,5 +279,46 @@ if ($archiveFailure) {
     # 回補與推送照原本的規則做完了；封存失敗要讓排程的結果看得出來
     Write-Log "!! 封存失敗過，結束碼 1：$archiveFailure"
     $exitCode = 1
+}
+# 觸發當晚的後備班次（Daily ETF Scraper，mode=backup）：GitHub 的 schedule 常常晚十幾個小時，當晚的後備由這裡送。
+# 這一次有沒有補到資料、回補有沒有失敗都照條件觸發；要不要重抓由工作流程的守衛決定。
+# 條件不成立時不寫紀錄（19:10 那一次每天都不成立）。這一段出任何錯都只記下來、讓結束碼變成 1，不讓例外跑出去。
+if ($canDispatch -and -not $NoPush -and -not $NoDispatch) {
+    try {
+        # 時間一律用 UTC 判斷。MEGAFILL_NOW_UTC 只給測試用：代替現在的時間，例如 2026-12-16T14:10:00（秒可以省略，結尾可以帶 Z）
+        $nowUtc = [datetime]::UtcNow
+        if ($env:MEGAFILL_NOW_UTC) {
+            $isoFormats = [string[]]@('yyyy-MM-ddTHH:mmK', 'yyyy-MM-ddTHH:mm:ssK', 'yyyy-MM-ddTHH:mm:ss.FFFFFFFK')
+            $asUtc = [System.Globalization.DateTimeStyles]'AssumeUniversal, AdjustToUniversal'
+            if (-not [datetime]::TryParseExact($env:MEGAFILL_NOW_UTC, $isoFormats, [cultureinfo]::InvariantCulture, $asUtc, [ref]$nowUtc)) {
+                throw "MEGAFILL_NOW_UTC 不是 ISO 格式的 UTC 時間（例如 2026-12-16T14:10:00）：$($env:MEGAFILL_NOW_UTC)"
+            }
+        }
+        # UTC 13:00 以後＝台北 21:00 以後，也就是每天 22:10 那一次
+        if ($nowUtc.Hour -ge 13) {
+            $todayUtc = $nowUtc.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
+            # 一個 UTC 日最多觸發一次：狀態檔記的是上一次觸發成功的 UTC 日期。還沒有這個檔＝沒觸發過
+            $dispatchStateFile = Join-Path $logDir 'last-backup-dispatch.txt'
+            $lastDispatch = if (Test-Path $dispatchStateFile) { "$(Get-Content $dispatchStateFile -Raw -Encoding utf8)".Trim() } else { '' }
+            if ($lastDispatch -ne $todayUtc) {
+                $dispatchOutput = & gh workflow run daily-scraper.yml --repo SheenArtem/TWActiveETFCrawler --ref main -f mode=backup 2>&1
+                $dispatchExit = $LASTEXITCODE
+                if ($dispatchExit -ne 0) { throw "gh 結束碼 ${dispatchExit}：$($dispatchOutput -join ' | ')" }
+                try {
+                    Set-Content -Path $dispatchStateFile -Value $todayUtc -Encoding utf8
+                } catch {
+                    # 已經觸發了，只是沒記下來：照實寫兩行，不要讓紀錄看起來像沒觸發
+                    $exitCode = 1
+                    Write-Log "!! 狀態檔 $dispatchStateFile 寫不進去，今天再跑一次會重複觸發：$($_.Exception.Message)"
+                }
+                Write-Log '已觸發後備班次（daily-scraper.yml，mode=backup）'
+            }
+        }
+    } catch {
+        # 沒觸發成功就不寫狀態檔：同一個 UTC 日再跑一次（手動，或排了更晚的時間）還會再試。
+        # 連紀錄都寫不進去時也不讓例外跑出去：結束碼已經是 1
+        $exitCode = 1
+        try { Write-Log "!! 觸發後備班次失敗：$($_.Exception.Message)" } catch { }
+    }
 }
 exit $exitCode

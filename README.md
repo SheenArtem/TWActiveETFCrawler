@@ -151,7 +151,7 @@ REPORTS_DIR=reports                # 報告儲存目錄
 | --- | --- | --- |
 | 主班次 | 每日 18:25 | Cloudflare Workers 觸發 GitHub Actions，執行 `python main.py --all` 並發布日報。[每日工作流程](.github/workflows/daily-scraper.yml) |
 | 兆豐、國泰回補 | 每日 19:10、22:10 | 兆豐與國泰的官網擋下 GitHub 執行機的連線，由開發機補抓 00996A 與 00400A。[Windows 排程設定](scripts/setup_local_megafunds_job.ps1) |
-| 後備班次 | 每日 21:00（UTC 13:00） | GitHub 排程可能延至隔日才啟動。工作流程依啟動時刻與寫入進度決定是否補跑。[日期與早退規則](.ai/guides/date-alignment.md) |
+| 後備班次 | 每日 22:10 回補之後 | 開發機的排程補完兆豐與國泰後觸發。GitHub 排程（UTC 13:00）仍保留，但常延遲十幾個小時。後備類的班次只在 UTC 11:00～23:30、而且當天是交易日才檢查寫入進度，沒到齊就整班重抓。[日期與早退規則](.ai/guides/date-alignment.md) |
 
 報表列出各檔實際的持股資料日。第一金兩檔及 00988A 通常落後一個交易日。[各投信資料來源](.ai/guides/data-sources.md)
 
