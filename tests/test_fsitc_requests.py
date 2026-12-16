@@ -20,10 +20,11 @@ import re
 import unittest
 from contextlib import contextmanager
 from http import HTTPStatus
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import requests
 from loguru import logger
+from urllib3.exceptions import ProtocolError
 
 from src import fsitc_scraper
 from src.fsitc_scraper import FSITCScraper
@@ -97,6 +98,17 @@ def raises(error_type, message):
 def answers(status, rows=None):
     """劇本的一步：這一次呼叫回傳狀態碼 status 的回應（每次都是新的回應物件）。"""
     return lambda url: http_response(url, status, rows)
+
+
+def body_cut_off(url):
+    """
+    劇本的一步：標頭收到了，內容傳到一半連線就斷。例外由 requests 讀內容時自己換成 ChunkedEncodingError，
+    不在這裡指定類別：它換成別的類別時，測試要看得出來。
+    """
+    response = requests.Response()
+    response.raw = Mock(**{'stream.side_effect': ProtocolError(
+        'Connection broken: IncompleteRead(512 bytes read, 3584 more expected)')})
+    return response.content
 
 
 # 2026-12-15 的失敗就是這一種：讀取逾時（read timeout=10）
@@ -196,11 +208,13 @@ class HoldingsRequestTest(unittest.TestCase):
                 self.assertEqual(run.slept(), [2])
 
     def test_connection_error_then_success_returns_the_holdings(self):
-        # T3：連線被切斷（requests.ConnectionError）也要再試
-        holdings, actual_date, run = fetch(get_hd=[CONNECTION_LOST, HD_OK])
-        self.assertEqual((as_rows(holdings), actual_date), (PARSED, DATA_DATE))
-        self.assertEqual(run.count(HD_URL), 2)
-        self.assertEqual(run.slept(), [2])
+        # T3：連線被切斷也要再試，不管是還沒收到回應就斷，還是內容傳到一半才斷
+        for cut, step in (('before the response', CONNECTION_LOST), ('in the middle of the body', body_cut_off)):
+            with self.subTest(cut=cut):
+                holdings, actual_date, run = fetch(get_hd=[step, HD_OK])
+                self.assertEqual((as_rows(holdings), actual_date), (PARSED, DATA_DATE))
+                self.assertEqual(run.count(HD_URL), 2)
+                self.assertEqual(run.slept(), [2])
 
     def test_404_and_other_statuses_outside_the_retry_list_are_not_retried(self):
         # T4：404 這類不在 RETRY_STATUSES 裡的狀態碼重試也沒用：只呼叫一次、不等，照原本的方式回空清單與請求日。

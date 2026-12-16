@@ -87,7 +87,8 @@ class FSITCScraper:
 
         最多嘗試 MAX_RETRIES + 1 次（MAX_RETRIES 在呼叫當下才讀取；小於 0 當成 0，至少嘗試一次）。
         只有兩種情況會重試：
-        - session.post 丟出 requests.ConnectionError 或 requests.Timeout（連線中斷、連線或讀取逾時）
+        - session.post 丟出 requests.ConnectionError、requests.Timeout 或 ChunkedEncodingError（連線中斷、
+          連線或讀取逾時、內容傳到一半斷線；最後一種不是 ConnectionError 的子類別，所以要另外列）
         - 回應的狀態碼在 RETRY_STATUSES 裡
         第 k 次重試之前先等 2 ** k 秒（2、4、8…，沒有上限）；第一次嘗試之前、最後一次失敗之後都不等。
         每一次失敗的嘗試記一行 WARNING：哪一支 API、參數、第幾次／共幾次、原因。
@@ -96,7 +97,7 @@ class FSITCScraper:
         a. 拿到狀態碼不在 RETRY_STATUSES 裡的回應：立刻回傳，不管是不是 200（例如 404 不重試，由呼叫端處理）
         b. 次數用完、最後一次是例外：把那個例外原樣丟出去
         c. 次數用完、最後一次是 RETRY_STATUSES 的回應：回傳那個回應，由呼叫端照非 200 處理
-        其他例外（不是 ConnectionError／Timeout）不攔，直接往外丟、不重試。
+        其他例外（不是上面那三種）不攔，直接往外丟、不重試。
 
         最壞情況（預設 MAX_RETRIES=3、每次都等到讀取逾時）：4 × 30 秒加上中間等的 2 + 4 + 8 秒，
         約 134 秒才放棄；連線階段也慢的話更久（連線逾時每次 10 秒）。
@@ -109,7 +110,7 @@ class FSITCScraper:
                 time.sleep(2 ** (attempt - 1))  # 第 k 次重試（第 k + 1 次嘗試）之前等 2 ** k 秒
             try:
                 response = self.session.post(url, json=payload, timeout=REQUEST_TIMEOUT, verify=False)
-            except (requests.ConnectionError, requests.Timeout) as e:
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as e:
                 logger.warning(f"FSITC {api_name} {payload}: attempt {attempt}/{attempts} failed: {type(e).__name__}: {e}")
                 if attempt == attempts:
                     raise  # 結束方式 b
