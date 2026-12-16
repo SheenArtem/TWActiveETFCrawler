@@ -8,7 +8,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import openpyxl
 import pandas as pd
@@ -299,6 +299,58 @@ class FileAndApiSourcesTest(unittest.TestCase):
             self.assertIsNone(scraper.get_latest_data_date('00400A', '2026-12-05'))
         with patch.object(scraper, '_get_json', side_effect=CathayRequestError('HTTP 403')):  # 被前端擋：不往外丟
             self.assertIsNone(scraper.get_latest_data_date('00400A', '2026-12-16'))
+
+    def test_cathay_backfill_can_tell_no_data_from_no_answer(self):
+        # 本機回補只可以跳過來源說「查無資料」的日子（2026-12-16 實測：颱風休市的 10-23 兩支 API 都這樣回）；
+        # 沒問到的日子要丟例外。每日班次不帶 must_answer，照舊不往外丟
+        stocks = {'result': [{'stockCode': '2330', 'stockName': '台積電', 'volumn': '1,641,000', 'weights': '12.26'}],
+                  'success': True}
+        assets = {'result': {'preDate': '2026/12/03', 'fundNav': '31,404,560,545',
+                             'fundOutstandingShares': '2,540,640,000', 'fundPerNav': '12.36'}, 'success': True}
+        closed = {'result': None, 'success': False, 'returnMessage': '查無資料'}
+        blocked = CathayRequestError('HTTP 503')
+        scraper = CathayScraper()
+        scraper._random_delay = lambda: None
+
+        def ask(stock_answer, asset_answer, **kwargs):
+            with patch.object(scraper, '_get_json', side_effect=[stock_answer, asset_answer]):
+                return scraper.get_etf_holdings('00400A', '2026-12-03', **kwargs)
+
+        self.assertEqual(ask(stocks, assets, must_answer=True)[0][FUND_NET_ASSETS_KEY], 31404560545)
+        self.assertEqual(ask(closed, None, must_answer=True), [])
+        for case, stock_answer, asset_answer, daily_rows in (
+                ('holdings request failed', blocked, None, 0),
+                ('assets request failed', stocks, blocked, 1),
+                ('refused with another message', {'result': None, 'success': False, 'returnMessage': '系統忙碌'}, None, 0),
+                ('success without holdings', {'result': None, 'success': True}, None, 0),
+                ('rows without stock codes', {'result': [{'stockCode': ''}], 'success': True}, None, 0)):
+            with self.subTest(case=case):
+                with self.assertRaises(CathayRequestError):
+                    ask(stock_answer, asset_answer, must_answer=True)
+                self.assertEqual(len(ask(stock_answer, asset_answer)), daily_rows)
+
+    def test_cathay_request_retries_only_what_may_recover(self):
+        def get_json(*answers):
+            """依序回應 answers（HTTP 狀態碼, 內容），回傳 (結果或例外, 實際送了幾次)。"""
+            client, manager = Mock(), MagicMock()
+            client.get.side_effect = [Mock(status=status, ok=status == 200, json=Mock(return_value=body))
+                                      for status, body in answers]
+            manager.__enter__.return_value.request.new_context.return_value = client
+            with patch('src.cathay_scraper.sync_playwright', return_value=manager), \
+                    patch('src.cathay_scraper.time.sleep'), patch('src.cathay_scraper.MAX_RETRIES', 2):
+                try:
+                    outcome = CathayScraper()._get_json('https://example.invalid/')
+                except CathayRequestError as e:
+                    outcome = e
+            client.dispose.assert_called_once_with()
+            return outcome, client.get.call_count
+
+        self.assertEqual(get_json((503, None), (200, {'success': True})), ({'success': True}, 2))
+        for answers, sent in ([(403, None)], 1), ([(503, None)] * 3, 3), ([(200, ['not an object'])], 1):
+            with self.subTest(answers=answers):
+                outcome, count = get_json(*answers)
+                self.assertIsInstance(outcome, CathayRequestError)
+                self.assertEqual(count, sent)
 
     def test_ezmoney_excel_header(self):
         layout = [['資料日期：115/12/04', None, None, None], [None] * 4, ['基金資產', None, None, None],
