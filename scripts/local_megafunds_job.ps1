@@ -243,7 +243,7 @@ try {
         }
         $failedNotes = @()
         foreach ($run in $runs) {
-            if (@($run.Result.missing).Count -gt 0) { $body += "$($run.Label) 來源查不到、沒有補的日子：$(@($run.Result.missing) -join '、')" }
+            if (@($run.Result.missing).Count -gt 0) { $body += "$($run.Label) 沒有開盤、跳過的日子：$(@($run.Result.missing) -join '、')" }
             if ($run.ExitCode -ne 0) {
                 $body += "注意：$($run.Label) 的回補腳本回報失敗（$($run.Result.message)），見開發機的紀錄。"
                 $failedNotes += "$($run.Label)：$($run.Result.message)"
