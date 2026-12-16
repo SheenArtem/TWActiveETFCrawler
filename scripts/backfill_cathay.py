@@ -10,9 +10,9 @@
    交易日都要補。
 2. 逐日查持股（SearchDate＝要補的那一天）。持股回應沒有日期欄位，所以只收「帶著基金規模」的那幾天：
    scraper 只有在同一天的 GetETFAssets 標的基準日等於這一天時才放基金規模。
-   來源明講「查無資料」的那一天（臨時休市、交易日曆還沒補）跳過。其他拿不到的情況（連不上、被擋、基準日
-   對不上）停在那一天，它和之後的日子都留到下一次。不可以跳過：下一次是從 DB 最後一天之後補起，先寫了後面的，
-   這一天就再也不會補；重複防護也會少了前一天可以比對。
+   持股與基金資產兩支 API 都明講「查無資料」的那一天（臨時休市、交易日曆還沒補）跳過。其他拿不到的情況
+   （連不上、被擋、只有一支這樣說、基準日對不上）停在那一天，它和之後的日子都留到下一次。不可以跳過：
+   下一次是從 DB 最後一天之後補起，先寫了後面的，這一天就再也不會補；重複防護也會少了前一天可以比對。
 3. 依日期先後寫入 DB（Database.insert_holdings）。國泰不是來源日期，寫入層的重複防護照常生效：
    內容與前一個資料日逐列相同的那一天不寫（來源其實還沒發布），一樣停在那裡。
 4. 重生這些日期起已發布的報表：只有 00400A 用新資料，其他 ETF 固定在發布當時的資料日期
@@ -54,7 +54,7 @@ def run(scraper, db_path: Path, docs_dir: Path, reports_dir: Path, today: date,
     補 00400A 到來源已發布的最新基準日，並重生受影響的已發布報表。
 
     Args:
-        scraper: 有 get_latest_data_date(etf, 日期) 與 get_etf_holdings(etf, 日期, must_answer=True) 的物件；
+        scraper: 有 get_latest_data_date(etf, 日期) 與 get_confirmed_holdings(etf, 日期) 的物件；
             後者回空清單代表來源說查無資料，沒問到就丟例外（CathayScraper；測試用替身）
         today: 今天的日期（查到最近一個交易日為止）
 
@@ -100,7 +100,7 @@ def run(scraper, db_path: Path, docs_dir: Path, reports_dir: Path, today: date,
     for n, day in enumerate(todo):
         problem = "基金資產的基準日不是這一天，或規模的數字對不起來"
         try:
-            rows = scraper.get_etf_holdings(ETF, day, must_answer=True)
+            rows = scraper.get_confirmed_holdings(ETF, day)
         except CathayRequestError as e:
             rows, problem = None, f"沒問到（{e}）"
         except Exception as e:  # 沒料到的錯，同上：還沒動到資料庫，記下完整內容，一樣停在這裡
@@ -145,11 +145,10 @@ def run(scraper, db_path: Path, docs_dir: Path, reports_dir: Path, today: date,
     result["reports"] = [{"date": o["date"], "status": o["status"]} for o in outcomes]
     if not report_dates:
         say("這幾天的報表都還沒發布，下一個每日班次會帶到")
-    reports_ok = all(o["status"] in ("written", "unchanged") for o in outcomes)
+    if not all(o["status"] in ("written", "unchanged") for o in outcomes):
+        notes.append("有報表沒通過核對、沒有重生（見上）")
     if notes:
         return stop("；".join([f"已補 {result['inserted']}"] + notes))
-    if not reports_ok:
-        return stop(f"已補 {result['inserted']}，但有報表沒通過核對、沒有重生（見上）")
     return stop(f"已補 {result['inserted']}，重生 {sum(o['status'] == 'written' for o in outcomes)} 份報表", ok=True)
 
 

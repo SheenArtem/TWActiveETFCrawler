@@ -1865,7 +1865,7 @@ def check_cathay_local_backfill():
     class FakeCathay:
         """
         替身：latest 是來源已發布到的基準日（給例外就丟出去），history 是 {日期: 持股}，沒列的日子＝來源說查無資料；
-        without_size 裡的日子不帶基金規模；unanswered 是 {沒問到的日子: 例外}，要求一定要有答案時丟出去，否則和真的一樣回空清單
+        without_size 裡的日子不帶基金規模；unanswered 是 {沒問到的日子: 要丟出去的例外}
         """
 
         def __init__(self, latest, history, without_size=(), unanswered=None):
@@ -1879,12 +1879,10 @@ def check_cathay_local_backfill():
                 raise self.latest
             return self.latest
 
-        def get_etf_holdings(self, etf_code, day, must_answer=False):
+        def get_confirmed_holdings(self, etf_code, day):
             self.asked.append(day)
             if day in self.unanswered:
-                if must_answer:
-                    raise self.unanswered[day]
-                return []
+                raise self.unanswered[day]
             result = rows(etf_code, day, self.history.get(day) or [])   # 不帶 source_dated：防護照常生效
             if day not in self.without_size:
                 for r in result:
@@ -1987,6 +1985,13 @@ def check_cathay_local_backfill():
           not result["ok"] and result["inserted"] == ["2026-11-30"] and result["waiting"] == ["2026-12-01"]
           and [r["status"] for r in result["reports"]] == ["written"] * 2
           and cathay_dates(scenario) == before + ["2026-11-30"], f"{result}")
+    with patch.object(backfill.pinned_reports, "regenerate", return_value=[
+            {"date": "2026-11-30", "status": "failed", "notes": [], "problems": ["trial"]}]):
+        result, _ = run(FakeCathay("2026-12-01", {"2026-11-30": DAY1}, unanswered={"2026-12-01": RuntimeError("x")}),
+                        published_stale_scenario("00400A"))
+    check("有日子沒補到、又有報表沒通過核對：訊息兩件事都講（commit 訊息只帶得到這一句）",
+          not result["ok"] and "還沒補到 ['2026-12-01']" in result["message"]
+          and "報表沒通過核對" in result["message"], f"{result}")
 
     scenario = published_stale_scenario("00400A")
     result, _ = run(FakeCathay("2026-12-01", {"2026-12-01": DAY3}), scenario)
@@ -2011,16 +2016,29 @@ def check_cathay_local_backfill():
                     published_stale_scenario("00400A"))
     check("防護擋下的是前面的日子：後面的也先不寫，從那一天起留到下一次",
           not result["ok"] and result["inserted"] == [] and result["waiting"] == both, f"{result}")
+    result, _ = run(FakeCathay("2026-12-01", {"2026-11-30": DAY2_CHANGED}, unanswered={"2026-12-01": RuntimeError("x")}),
+                    published_stale_scenario("00400A"))
+    check("前一天被防護擋下、後一天又沒問到：兩天都列在還沒補到的日子裡",
+          not result["ok"] and result["inserted"] == [] and result["waiting"] == both, f"{result}")
 
-    with tempfile.TemporaryDirectory() as tmp, \
-            patch.object(backfill, "run", side_effect=RuntimeError("disk full")):
-        result_file, log_file = Path(tmp) / "result.json", Path(tmp) / "log.txt"
-        code = backfill.main(["--result-file", str(result_file), "--log-file", str(log_file)])
-        logger.remove()  # main() 換過 loguru 的輸出：關掉紀錄檔，恢復預設
-        logger.add(sys.stderr)
-        logged = log_file.read_text(encoding="utf-8")
-        check("中途當掉：結束碼 1、沒有結果檔（排程不提交），錯誤原因留在排程會印出來的紀錄檔",
-              code == 1 and not result_file.exists() and "RuntimeError: disk full" in logged, logged[-200:])
+    def command_line(outcome):
+        """以 outcome（run() 的結果，或要丟出去的例外）跑一次命令列，回傳 (結束碼, 結果檔內容或 None, 紀錄檔內容)"""
+        with tempfile.TemporaryDirectory() as tmp, patch.object(backfill, "run", side_effect=[outcome]):
+            result_file, log_file = Path(tmp) / "result.json", Path(tmp) / "log.txt"
+            code = backfill.main(["--result-file", str(result_file), "--log-file", str(log_file)])
+            logger.remove()  # main() 換過 loguru 的輸出：關掉紀錄檔，恢復預設
+            logger.add(sys.stderr)
+            written = json.loads(result_file.read_text(encoding="utf-8")) if result_file.exists() else None
+            return code, written, log_file.read_text(encoding="utf-8")
+
+    done = {"ok": True, "inserted": both, "waiting": [], "message": "已補"}
+    partly = {"ok": False, "inserted": [], "waiting": both, "message": "還沒補到"}
+    outcomes = [command_line(done)[:2], command_line(partly)[:2]]
+    check("命令列：補完結束碼 0、沒補完 1，兩種都把結果寫進結果檔",
+          outcomes == [(0, done), (1, partly)], f"{outcomes}")
+    code, written, logged = command_line(RuntimeError("disk full"))
+    check("中途當掉：結束碼 1、沒有結果檔（排程不提交），錯誤原因留在排程會印出來的紀錄檔",
+          code == 1 and written is None and "RuntimeError: disk full" in logged, logged[-200:])
 
 
 def check_holiday_dates():
