@@ -1752,11 +1752,13 @@ def check_megafunds_local_backfill():
     補完重生的是已發布的那幾份報表。
     """
     from datetime import date
+    from types import SimpleNamespace
     from unittest.mock import patch
 
     import requests
     from bs4 import BeautifulSoup
 
+    from src.fund_net_assets import FUND_NET_ASSETS_KEY
     from src.megafunds_scraper import MegaFundsRequestError, MegaFundsScraper
     from src.trading_calendar import next_trading_day, trading_days_between
 
@@ -1775,6 +1777,7 @@ def check_megafunds_local_backfill():
         return BeautifulSoup(
             f'<p>查詢日期</p><h3 class="announcement-title">{applicable} 現金 申購買回清單公告</h3>'
             f'<div>{base_date} 每基數實際申購總價金(元)</div><div>TWD$ 6,654,001</div>'
+            '<div>基金淨資產價值(元)</div><div>TWD$ 5,063,266,993</div>'
             '<table class="table-stock">'
             '<tr><td>股票代號</td><td>股票名稱</td><td>股數</td><td>持股權重</td></tr>'
             f'{stock}</table>', 'html.parser')
@@ -1786,7 +1789,7 @@ def check_megafunds_local_backfill():
     scraper = MegaFundsScraper()
 
     def query(data_date, previous_date, latest_date, pages):
-        """pages 是 {適用日: 頁面、None（拿不到）或要丟出去的例外}。回傳 (每列的日期／標記／股數或例外, 問過的適用日)"""
+        """pages 是 {適用日: 頁面、None（拿不到）或要丟出去的例外}。回傳 (每列的日期／標記／股數／規模或例外, 問過的適用日)"""
         asked = []
 
         def fetch(etf_code, fund_id, qdt=''):
@@ -1800,11 +1803,11 @@ def check_megafunds_local_backfill():
             got = scraper.get_holdings_for_data_date("00996A", data_date, previous_date, latest_date)
         except MegaFundsRequestError as e:
             return e, asked
-        return [(r["date"], r["source_dated"], r["shares"]) for r in got], asked
+        return [(r["date"], r["source_dated"], r["shares"], r.get(FUND_NET_ASSETS_KEY)) for r in got], asked
 
     answer, asked = query("2026-09-24", "2026-09-23", "2026-09-30", {"2026/09/29": page("2026/09/29", "2026/09/24")})
-    check("歷史查詢：基準日 09-24 要查 qdt=2026/09/29（中秋連假後的第一個交易日）",
-          asked == ["2026/09/29"] and answer == [("2026-09-24", True, 179000)], f"qdt={asked} {answer}")
+    check("歷史查詢：基準日 09-24 要查 qdt=2026/09/29（中秋連假後的第一個交易日），持股連同那一份的基金規模一起回",
+          asked == ["2026/09/29"] and answer == [("2026-09-24", True, 179000, 5063266993)], f"qdt={asked} {answer}")
     answer, asked = query("2026-12-02", "2026-12-01", "2026-12-03", {"2026/12/03": page("2026/12/03", "2026/12/01")})
     check("歷史查詢：之後第一份清單的基準日還是前一個資料日 -> 那天沒有開盤，回空",
           asked == ["2026/12/03"] and answer == [], f"qdt={asked} {answer}")
@@ -1815,9 +1818,25 @@ def check_megafunds_local_backfill():
           first == ([], ["2026/12/03", "2026/12/04"]) and second == ([], ["2026/12/04"]), f"{first} {second}")
     answer, asked = query("2026-12-01", "2026-11-30", "2026-12-04", typhoon)
     check("歷史查詢：休市前最後一個開盤日，清單掛在休市後的第一個開盤日 -> 一樣拿得到",
-          asked == list(typhoon) and answer == [("2026-12-01", True, 179000)], f"qdt={asked} {answer}")
+          asked == list(typhoon) and answer == [("2026-12-01", True, 179000, 5063266993)], f"qdt={asked} {answer}")
+
+    def fetch_page(shown_code, get_status=200, post_status=200):
+        """真的 _fetch_fund_page()，只把連線換成替身；頁面寫的是 shown_code 那檔基金。回傳 (頁面或 None, 送出的欄位)"""
+        sent = {}
+        answer = SimpleNamespace(status_code=post_status, text=f"<p>（股票代號：{shown_code} 簡稱：測試）</p>")
+        fresh = MegaFundsScraper()
+        fresh.session = SimpleNamespace(get=lambda url, **kwargs: SimpleNamespace(status_code=get_status, text=""),
+                                        post=lambda url, data, **kwargs: sent.update(data) or answer)
+        return fresh._fetch_fund_page("00996A", "23", qdt="2026/12/02"), sent
+
+    fetched, sent = fetch_page("00996A")
+    sent = {name.rsplit("$", 1)[-1]: value for name, value in sent.items()}
+    unusable = [fetch_page("00690"), fetch_page("00996A", get_status=503), fetch_page("00996A", post_status=503)]
+    check("打開頁面：送出問的那檔基金與適用日；頁面是別檔基金、或網站回 503 都算拿不到（後面的日期核對看不出是別檔基金）",
+          fetched is not None and (sent["fund_id"], sent["qdt"]) == ("23", "2026/12/02")
+          and [got for got, _ in unusable] == [None] * 3, f"{sent} {unusable}")
     unanswered = {
-        "頁面打不開，或沒有切到這檔基金": {"2026/12/02": None},
+        "頁面拿不到（打不開或是別檔基金，判斷在上一項）": {"2026/12/02": None},
         "連線逾時": {"2026/12/02": requests.ConnectTimeout("timed out")},
         "清單標題不見了（頁面改版）": {"2026/12/02": BeautifulSoup("<p>系統維護中</p>", "html.parser")},
         "頁面答的是別的適用日": {"2026/12/02": page("2026/12/01", "2026/11/30")},
@@ -1898,6 +1917,14 @@ def check_megafunds_local_backfill():
     result, _ = run(FakeMega(("2026-12-02", DAY3), {}), scenario)
     check("頁面標的基準日晚於最近一個交易日 -> 失敗，什麼都不寫",
           not result["ok"] and mega_dates(scenario) == before, f"{result}")
+    result, _ = run(FakeMega(("2026-11-29", DAY3), {}), scenario)
+    check("頁面標的基準日是休市日（11-29 週日）-> 失敗，不可以當成沒有要補的資料",
+          not result["ok"] and mega_dates(scenario) == before, f"{result}")
+    undated = FakeMega(("2026-12-01", DAY3), {"2026-11-30": DAY1})
+    undated.get_etf_holdings = lambda etf_code, request_date: rows_sd(etf_code, request_date, DAY3, source_dated=False)
+    result, _ = run(undated, scenario)
+    check("最新一份看不出基準日（頁面改版，日期是請求日）-> 失敗，什麼都不寫",
+          not result["ok"] and undated.asked == [] and mega_dates(scenario) == before, f"{result}")
     result, _ = run(FakeMega(("2026-12-01", DAY3), {"2026-11-30": DAY1}), scenario, max_days=1)
     check("要補的天數超過上限 -> 失敗，什麼都不寫",
           not result["ok"] and mega_dates(scenario) == before, f"{result}")
@@ -1906,7 +1933,8 @@ def check_megafunds_local_backfill():
     result, said = run(flaky, scenario)
     check("中間有一天沒問到：停在那一天，後面的（連已經抓到的最新一天）也先不寫——先寫了後面的，這一天就再也不會補",
           not result["ok"] and result["inserted"] == [] and result["missing"] == [] and result["waiting"] == both
-          and mega_dates(scenario) == before and "下一次從 2026-11-30 接著補" in said[-1], f"{result}")
+          and any("沒問到（timed out）" in line for line in said)
+          and mega_dates(scenario) == before and "下一次從 2026-11-30 接著補" in said[-1], f"{result} {said}")
     flaky.unanswered = {}
     result, _ = run(flaky, scenario)
     check("下一次執行從那一天接著補，兩天都補上",
