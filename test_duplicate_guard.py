@@ -1848,9 +1848,13 @@ def check_cathay_local_backfill():
     補到哪一天由來源自己標的基準日（GetETFAssets 的 preDate）決定；只收帶基金規模的日子
     （scraper 只有在基金資產的基準日等於那一天時才放規模）；持股不標 source_dated，
     寫入層防護照常擋下與前一個資料日逐列相同的內容。
-    這裡不連網：scraper 用替身，確認這三件事都有作用、只補缺的交易日、補完重生的是已發布的那幾份報表。
+    只有來源說查無資料的日子（休市）可以跳過；其他補不到的日子要停下來，它和後面的都留到下一次。
+    這裡不連網：scraper 用替身，確認這幾件事都有作用、只補缺的交易日、補完重生的是已發布的那幾份報表。
     """
     from datetime import date
+    from unittest.mock import patch
+
+    from loguru import logger
 
     from src.fund_net_assets import FUND_NET_ASSETS_KEY
 
@@ -1859,18 +1863,28 @@ def check_cathay_local_backfill():
     before = ["2026-11-26", "2026-11-27"]
 
     class FakeCathay:
-        """替身：latest 是來源已發布到的基準日，history 是 {日期: 持股}；without_size 裡的日子不帶基金規模"""
+        """
+        替身：latest 是來源已發布到的基準日（給例外就丟出去），history 是 {日期: 持股}，沒列的日子＝來源說查無資料；
+        without_size 裡的日子不帶基金規模；unanswered 是 {沒問到的日子: 例外}，要求一定要有答案時丟出去，否則和真的一樣回空清單
+        """
 
-        def __init__(self, latest, history, without_size=()):
-            self.latest, self.history, self.without_size = latest, history, without_size
+        def __init__(self, latest, history, without_size=(), unanswered=None):
+            self.latest, self.history = latest, history
+            self.without_size, self.unanswered = without_size, unanswered or {}
             self.latest_asked, self.asked = [], []
 
         def get_latest_data_date(self, etf_code, day):
             self.latest_asked.append(day)
+            if isinstance(self.latest, Exception):
+                raise self.latest
             return self.latest
 
-        def get_etf_holdings(self, etf_code, day):
+        def get_etf_holdings(self, etf_code, day, must_answer=False):
             self.asked.append(day)
+            if day in self.unanswered:
+                if must_answer:
+                    raise self.unanswered[day]
+                return []
             result = rows(etf_code, day, self.history.get(day) or [])   # 不帶 source_dated：防護照常生效
             if day not in self.without_size:
                 for r in result:
@@ -1935,6 +1949,10 @@ def check_cathay_local_backfill():
     result, _ = run(unreachable, scenario)
     check("問不到來源發布到哪一天 -> 失敗，不查持股、什麼都不寫",
           not result["ok"] and unreachable.asked == [] and cathay_dates(scenario) == before, f"{result}")
+    broken = FakeCathay(RuntimeError("driver did not start"), {})
+    result, _ = run(broken, scenario)
+    check("問的時候出了沒料到的錯（例如 Playwright 起不來）-> 一樣回報失敗、不往外丟：排程才寫得出結果檔、照樣提交兆豐",
+          not result["ok"] and broken.asked == [] and cathay_dates(scenario) == before, f"{result}")
     future, _ = run(FakeCathay("2026-12-02", {}), scenario)
     closed, _ = run(FakeCathay("2026-11-29", {}), scenario)
     check("來源回的基準日晚於最近一個交易日、或不是交易日 -> 失敗，什麼都不寫",
@@ -1943,25 +1961,66 @@ def check_cathay_local_backfill():
     result, _ = run(capped, scenario, max_days=1)
     check("要補的天數超過上限 -> 失敗，不查持股、什麼都不寫",
           not result["ok"] and capped.asked == [] and cathay_dates(scenario) == before, f"{result}")
+    both = ["2026-11-30", "2026-12-01"]
     result, _ = run(FakeCathay("2026-12-01", {"2026-11-30": DAY1, "2026-12-01": DAY3},
                                without_size=("2026-11-30",)), scenario)
-    check("有一天沒有帶基金規模（基金資產的基準日對不上）：那一天不補，其他天照補，結果標失敗並列出缺的日子",
+    check("有一天沒有帶基金規模（基金資產的基準日對不上）：停在那一天，後面的也先不寫，結果標失敗",
+          not result["ok"] and result["inserted"] == [] and result["missing"] == [] and result["waiting"] == both
+          and cathay_dates(scenario) == before and cathay_sizes(scenario) == [], f"{result}")
+    flaky = FakeCathay("2026-12-01", {"2026-11-30": DAY1, "2026-12-01": DAY3},
+                       unanswered={"2026-11-30": backfill.CathayRequestError("HTTP 503 (gave up after 3 retries)")})
+    result, said = run(flaky, scenario)
+    check("有一天沒問到（連不上、被擋）：停在那一天，後面的不查也不寫——先寫了後面的，這一天就再也不會補",
+          not result["ok"] and result["inserted"] == [] and result["missing"] == [] and result["waiting"] == both
+          and flaky.asked == ["2026-11-30"] and cathay_dates(scenario) == before
+          and "下一次從 2026-11-30 接著補" in said[-1], f"{result} asked={flaky.asked}")
+    flaky.unanswered = {}
+    result, _ = run(flaky, scenario)
+    check("下一次執行從那一天接著補，兩天都補上",
+          result["ok"] and result["inserted"] == both and result["waiting"] == []
+          and cathay_dates(scenario) == before + both and cathay_sizes(scenario) == list(sizes.items()), f"{result}")
+
+    scenario = published_stale_scenario("00400A")
+    result, _ = run(FakeCathay("2026-12-01", {"2026-11-30": DAY1, "2026-12-01": DAY3},
+                               unanswered={"2026-12-01": RuntimeError("driver crashed")}), scenario)
+    check("後面的日子才沒問到（沒料到的錯也算）：前面問到的照寫、報表照樣重生，沒問到的留到下一次",
+          not result["ok"] and result["inserted"] == ["2026-11-30"] and result["waiting"] == ["2026-12-01"]
+          and [r["status"] for r in result["reports"]] == ["written"] * 2
+          and cathay_dates(scenario) == before + ["2026-11-30"], f"{result}")
+
+    scenario = published_stale_scenario("00400A")
+    result, _ = run(FakeCathay("2026-12-01", {"2026-12-01": DAY3}), scenario)
+    check("來源說那一天查無資料（臨時休市、日曆還沒補）：只跳過它，後面的照補，結果標失敗並列出那一天",
           not result["ok"] and result["inserted"] == ["2026-12-01"] and result["missing"] == ["2026-11-30"]
-          and cathay_dates(scenario) == before + ["2026-12-01"]
+          and result["waiting"] == [] and cathay_dates(scenario) == before + ["2026-12-01"]
           and cathay_sizes(scenario) == [("2026-12-01", sizes["2026-12-01"])], f"{result}")
 
     scenario = published_stale_scenario("00400A")
     # DB 最後一天 11-27 的內容是 DAY2_CHANGED；來源說已發布到 11-30，持股卻還是 11-27 那一份
     result, _ = run(FakeCathay("2026-11-30", {"2026-11-30": DAY2_CHANGED}), scenario)
     check("來源對最新一天靜默回前一天的內容（還帶著基金規模）：寫入層防護擋下，那一天不寫、結果標失敗",
-          not result["ok"] and result["inserted"] == [] and result["missing"] == ["2026-11-30"]
-          and result["reports"] == [] and cathay_dates(scenario) == before and cathay_sizes(scenario) == [],
-          f"{result}")
+          not result["ok"] and result["inserted"] == [] and result["waiting"] == ["2026-11-30"]
+          and result["missing"] == [] and result["reports"] == []
+          and cathay_dates(scenario) == before and cathay_sizes(scenario) == [], f"{result}")
     result, _ = run(FakeCathay("2026-12-01", {"2026-11-30": DAY1, "2026-12-01": DAY1}), scenario)
-    check("連兩天內容相同：只收第一天，第二天被防護擋下、列在缺的日子，規模也不寫",
-          not result["ok"] and result["inserted"] == ["2026-11-30"] and result["missing"] == ["2026-12-01"]
+    check("連兩天內容相同：只收第一天，第二天被防護擋下、留到下一次，規模也不寫",
+          not result["ok"] and result["inserted"] == ["2026-11-30"] and result["waiting"] == ["2026-12-01"]
           and cathay_dates(scenario) == before + ["2026-11-30"]
           and cathay_sizes(scenario) == [("2026-11-30", sizes["2026-11-30"])], f"{result}")
+    result, _ = run(FakeCathay("2026-12-01", {"2026-11-30": DAY2_CHANGED, "2026-12-01": DAY3}),
+                    published_stale_scenario("00400A"))
+    check("防護擋下的是前面的日子：後面的也先不寫，從那一天起留到下一次",
+          not result["ok"] and result["inserted"] == [] and result["waiting"] == both, f"{result}")
+
+    with tempfile.TemporaryDirectory() as tmp, \
+            patch.object(backfill, "run", side_effect=RuntimeError("disk full")):
+        result_file, log_file = Path(tmp) / "result.json", Path(tmp) / "log.txt"
+        code = backfill.main(["--result-file", str(result_file), "--log-file", str(log_file)])
+        logger.remove()  # main() 換過 loguru 的輸出：關掉紀錄檔，恢復預設
+        logger.add(sys.stderr)
+        logged = log_file.read_text(encoding="utf-8")
+        check("中途當掉：結束碼 1、沒有結果檔（排程不提交），錯誤原因留在排程會印出來的紀錄檔",
+              code == 1 and not result_file.exists() and "RuntimeError: disk full" in logged, logged[-200:])
 
 
 def check_holiday_dates():
