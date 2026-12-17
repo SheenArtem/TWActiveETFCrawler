@@ -13,7 +13,8 @@
 
 **每年要補下一年的清單**：.github/workflows/trading-calendar.yml 每週檢查，證交所公布後
 由 scripts/update_trading_calendar.py 補上並開 PR（也可在本機手動跑）。未涵蓋的年份只排除
-週末（假日又會產生假報表）。颱風假不在證交所的清單內，發生時手動補上。
+週末（假日又會產生假報表）。颱風假不在證交所的清單內，發生時手動補上，並重生補好之前發布的日報
+（做法見 .ai/guides/date-alignment.md）。
 """
 from datetime import date, timedelta
 from typing import Optional

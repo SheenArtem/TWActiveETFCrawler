@@ -124,7 +124,7 @@ try {
     $canDispatch = $true
     $python = if ($env:MEGAFILL_PYTHON) { $env:MEGAFILL_PYTHON } else { (Get-Command python -ErrorAction Stop).Source }
     # 這台電腦代補的來源，照順序跑。回補腳本的介面都一樣：--result-file、--log-file；
-    # 結果檔有 inserted（補了哪幾天）、missing（補不到的日子）與 message
+    # 結果檔有 inserted（補了哪幾天）、missing（沒有開盤、跳過的日子）與 message
     $sources = @(
         @{ Label = '兆豐 00996A'; Etf = '00996A'; Script = 'scripts/backfill_megafunds.py'
            ResultFile = (Join-Path $logDir 'last-result.json'); LogFile = (Join-Path $logDir 'last-backfill.log') }
@@ -243,7 +243,7 @@ try {
         }
         $failedNotes = @()
         foreach ($run in $runs) {
-            if (@($run.Result.missing).Count -gt 0) { $body += "$($run.Label) 來源查不到、沒有補的日子：$(@($run.Result.missing) -join '、')" }
+            if (@($run.Result.missing).Count -gt 0) { $body += "$($run.Label) 沒有開盤、跳過的日子：$(@($run.Result.missing) -join '、')" }
             if ($run.ExitCode -ne 0) {
                 $body += "注意：$($run.Label) 的回補腳本回報失敗（$($run.Result.message)），見開發機的紀錄。"
                 $failedNotes += "$($run.Label)：$($run.Result.message)"

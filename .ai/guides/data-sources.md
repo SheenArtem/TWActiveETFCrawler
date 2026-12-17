@@ -35,7 +35,7 @@
 | 野村 Nomura | `src/nomura_scraper.py` | API（SPA 無檔案下載） | ✅ API `FundAsset.NavDate`／股票表 `NavDate` | 跳過 | API 嚴格遵守 `SearchDate`（未發布／非交易日 `Table` 回空），且兩處皆帶 `NavDate`（`YYYY/MM/DD`）；2026-10-27 起改讀 `NavDate` 並標 `source_dated`（缺漏或不一致時退回請求日、維持防護） |
 | 復華 FHTrust | `src/fhtrust_scraper.py` | 下載投資組合 Excel | ✅ Excel 表頭 `日期: YYYY/MM/DD` | 跳過 | URL 帶 `YYYYMMDD` 且嚴格遵守：未發布或非交易日回 12 bytes 純文字 `'查無資料'`（2026-10-27 起檢查 `PK` 檔頭，不存壞檔）；有效檔由第 3 列取 `日期:` 並標 `source_dated`，表頭依 `證券代號` 動態定位。網址裡的日期就是資料日期，查歷史直接換日期 |
 | 國泰 Cathay | `src/cathay_scraper.py` | API | ❌ **無法取得** | 仍防護 | 見下方「國泰 API 無法信任日期」。2026-12-11 起 API 前面的 Akamai 擋 `requests` 與 curl（403），改用 Playwright 的 request 連線（不開瀏覽器）；同一種連線在 GitHub runner 上仍是 403，每日班次抓不到，**改由開發機的排程每天補**，見下方「國泰：API 被 Akamai 擋」 |
-| 兆豐 Mega | `src/megafunds_scraper.py` | 解析網頁 DOM（WebForms postback） | ✅ 黏在金額欄位文字前：`2026/08/07 每基數實際申購總價金(元)`，以「日期＋每基數」為錨（同台新樣態） | 跳過 | 換基金要帶 `__VIEWSTATE` postback（`fund_id=23`＝00996A），**只能回送頁面實際有的 hidden**；頁面最顯眼的「查詢日期」是 PCF 適用日（下一營業日），絕不可用。`qdt` 填適用日（`YYYY/MM/DD`）可查歷史：`get_holdings_for_data_date()` 查基準日的下一個交易日，頁面標的基準日不符就不收（每日班次的 `get_etf_holdings()` 只取最新一份）。2026-09-21 起前端 Akamai 依來源 IP 擋 GitHub runner（整個網域 403，開發機正常），**改由開發機的排程每天補**，見下方「兆豐：GitHub runner 被 Akamai 依來源 IP 擋」 |
+| 兆豐 Mega | `src/megafunds_scraper.py` | 解析網頁 DOM（WebForms postback） | ✅ 黏在金額欄位文字前：`2026/08/07 每基數實際申購總價金(元)`，以「日期＋每基數」為錨（同台新樣態） | 跳過 | 換基金要帶 `__VIEWSTATE` postback（`fund_id=23`＝00996A），**只能回送頁面實際有的 hidden**；頁面最顯眼的「查詢日期」是 PCF 適用日（下一營業日），絕不可用。`qdt` 填適用日（`YYYY/MM/DD`）可查歷史：`get_holdings_for_data_date()` 從基準日的下一個交易日找起，分得出「那天沒有開盤」與「沒問到」，規則見下方「兆豐的回補規則」（每日班次的 `get_etf_holdings()` 只取最新一份）。2026-09-21 起前端 Akamai 依來源 IP 擋 GitHub runner（整個網域 403，開發機正常），**改由開發機的排程每天補**，見下方「兆豐：GitHub runner 被 Akamai 依來源 IP 擋」 |
 | 凱基 KGI | `src/kgi_scraper.py` | 解析網頁 DOM（partial view） | ✅ `(2026/08/07)每受益權單位淨資產價值` 括號內即基準日 | 跳過 | 持股表由 `/Fund/RedemptionVC` 回 HTML 片段（`fundID=J024`＝00407A）；hidden `#DataDate` 是適用日，絕不可用 |
 | 永豐 SinoPac | `src/sinopac_scraper.py` | 解析網頁 DOM（SSR） | ✅ 頁面標「資料日期：YYYY/MM/DD」 | 跳過 | 官網**有** xlsx 下載卻不採用，見下方「已知例外：永豐的下載檔案拿不到最新」；`qdate`／`hDate` 是適用日，絕不可用；頁面同時輸出桌機版與手機版表格，只能取桌機版 |
 
@@ -93,7 +93,7 @@
 | 復華 FHTrust | `src/fhtrust_scraper.py` | Excel 標籤 `基金資產淨值` 的下一列 | 同一個檔案；單位數與單位淨值也在各自標籤的下一列 |
 | 中信 CTBC | `src/ctbc_scraper.py` | Excel 表頭區 `基金淨資產(台幣)` 右邊 | 同一個下載檔；暫存檔只在 Playwright 區塊內存在，所以在那裡讀。表格備援不帶 |
 | 安聯 Allianz | `src/allianz_scraper.py` | 「資料日期 : YYYY/MM/DD」之後的 `基金淨值資產價值 TWD$…` | 頁面原文多一個「值」字，也接受 `基金淨資產價值`。同一個 DOM 頁面，不用需要 `x-xsrf-token` 的 `GetFundTradeInfo` |
-| 第一金 FSITC | `src/fsitc_scraper.py` | `Get_BuySellA` 的 A 欄 `基金淨資產價值(元)`、B 欄 `TWD …` | **多一個請求**：`Get_hd` 沒有總額，用同樣的參數呼叫同一支 WebAPI 的 `Get_BuySellA`。它的 `sdate` 是適用日；基準日取標籤 `YYYY-MM-DD 每基數…`，要等於持股的 `sdate`。這個 session 沒有掛重試，連線中斷或逾時在函式內重試 `MAX_RETRIES` 次 |
+| 第一金 FSITC | `src/fsitc_scraper.py` | `Get_BuySellA` 的 A 欄 `基金淨資產價值(元)`、B 欄 `TWD …` | **多一個請求**：`Get_hd` 沒有總額，用同樣的參數呼叫同一支 WebAPI 的 `Get_BuySellA`。它的 `sdate` 是適用日；基準日取標籤 `YYYY-MM-DD 每基數…`，要等於持股的 `sdate`。逾時與重試和 `Get_hd` 同一套，見下方「已知例外：第一金 FSITC 仍走 API」 |
 | 國泰 Cathay | `src/cathay_scraper.py` | `GetETFAssets` 的 `result.fundNav` | **多一個請求**：股票清單 API 沒有總額。`preDate` 要等於持股日期（請求日）才採用；查還沒發布的日子時它可能靜默回較早的 `preDate`（實測見「國泰：API 被 Akamai 擋」），此時不放 |
 | 統一 EZMoney | `src/ezmoney_scraper.py` | Excel「基金資產」區 `淨資產` 右邊的 `NTD …` | 與持股同一個檔案。API 備援：`pcf` 裡 `PCFCode='NAV'` 的 `Amount`，`TranDate` 要等於持股日 |
 
@@ -287,13 +287,13 @@ Azure AS8075、美國）：
 | --- | --- |
 | 排程 | Windows 工作排程器 `TWActiveETFCrawler-MegaBackfill`，每天 19:10 與 22:10（台北時間；主班次 18:25 跑完之後。錯過會在下次能跑時補跑；要登入著才會跑） |
 | 跑什麼 | `scripts/local_megafunds_job.ps1`：等每日班次結束 → 專用 clone 同步到 `origin/main` → 封存（`scripts/archive_holdings.py prune`；失敗不擋回補，只讓結束碼變 1） → `scripts/backfill_megafunds.py` → `scripts/backfill_cathay.py` → 有變更就 commit、push 到 `main`（被拒就重新同步重做，最多三次） → UTC 13:00 以後（台北 21:00 以後，也就是 22:10 那一次）觸發當晚的後備班次（用 `gh` 對 `daily-scraper.yml` 送 `workflow_dispatch`，帶 `mode=backup`；一個 UTC 日最多一次）。兩支回補各補各的：其中一支回報失敗時，另一支補到的照樣 commit、push，結束碼是 1；任何一支中途當掉（沒有寫出結果檔）時，這一次整個不 commit，下一次排程重新同步後重做。commit 標題是「data: 本機回補兆豐 00996A <日期>、國泰 00400A <日期>」，只列有補到資料的來源 |
-| 補哪幾天 | DB 裡 00996A 最後一個資料日期之後，到兆豐頁面最新基準日為止的每個交易日；00400A 同樣從 DB 最後一個資料日期補到國泰已發布的最新基準日（規則見「國泰：API 被 Akamai 擋」）。開發機關機幾天，下次開機會一次補齊（兩檔各自上限 40 個交易日） |
+| 補哪幾天 | DB 裡 00996A 最後一個資料日期之後，到兆豐頁面最新基準日為止的每個交易日（規則見下方「兆豐的回補規則」）；00400A 同樣從 DB 最後一個資料日期補到國泰已發布的最新基準日（規則見「國泰：API 被 Akamai 擋」）。開發機關機幾天，下次開機會一次補齊（兩檔各自上限 40 個交易日） |
 | 報表 | 用 `scripts/pinned_reports.py` 重生這幾天已發布的報表：只有補到的那一檔（00996A、00400A）換成新資料，其他 ETF 固定在發布當時的資料日期 |
 | 本機封存 | `%LOCALAPPDATA%\TWActiveETFCrawler\archive\etf_holdings_archive.db` 存持股的完整歷史；repo 資料庫超過保留範圍時由封存那一步清理。不在 `megafill` 資料夾裡，移除排程不會刪到它。規則、重生較早報表與換電腦見 `.ai/guides/data-archive.md` |
 | 專用 clone | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\repo`（淺層 clone，帶標記檔 `.megafill-clone`；job 只在有標記檔的目錄裡動作，因為它會 `git reset --hard`）。**不要在那裡開發** |
 | 紀錄 | `%LOCALAPPDATA%\TWActiveETFCrawler\megafill\logs\megafill-YYYY-MM.log`；`Get-ScheduledTaskInfo -TaskName TWActiveETFCrawler-MegaBackfill` 看上次結果 |
 | 建立／重建 | 在開發用的 repo 跑 `pwsh -File scripts/setup_local_megafunds_job.ps1`（重複執行是安全的；憑證用這台電腦既有的 git 與 gh 登入狀態） |
-| 手動補 | `pwsh -File "$env:LOCALAPPDATA\TWActiveETFCrawler\megafill\repo\scripts\local_megafunds_job.ps1"`（台北 21:00 以後手動跑也會觸發一次後備班次，同一個 UTC 日已經觸發過就不會；不想觸發就加 `-NoDispatch`）；只想看要補哪幾天：在 repo 裡 `python scripts/backfill_megafunds.py --dry-run`、`python scripts/backfill_cathay.py --dry-run` |
+| 手動補 | `pwsh -File "$env:LOCALAPPDATA\TWActiveETFCrawler\megafill\repo\scripts\local_megafunds_job.ps1"`（台北 21:00 以後手動跑也會觸發一次後備班次，同一個 UTC 日已經觸發過就不會；不想觸發就加 `-NoDispatch`）；只想看要補哪幾天：在 repo 裡 `python scripts/backfill_megafunds.py --dry-run`、`python scripts/backfill_cathay.py --dry-run`。**這兩檔不要用 `main.py`（`--megafunds`、`--cathay`、`--all`）補**：它只寫最新的一天，寫了之後，中間還沒補到的日子就再也不會補，停更警報也會解除 |
 | 移除 | `Unregister-ScheduledTask -TaskName TWActiveETFCrawler-MegaBackfill -Confirm:$false`，再刪掉 `megafill` 資料夾 |
 
 - 主班次發布的當日報表會先把 00996A 與 00400A 列在「今日沒有新資料」，排程補完、重生報表後消失（約 45 分鐘）。
@@ -315,6 +315,31 @@ Azure AS8075、美國）：
 - 改了 `local_megafunds_job.ps1` 本身時，合併後第一次排程跑的還是舊版：PowerShell 開跑時就把整支腳本讀完了，
   同步到 `origin/main` 是在裡面才做的（2026-12-16 在暫存的模擬環境實測）。第二次起才是新版；
   回補用的 python 腳本則是同步後當場生效。
+
+### 兆豐的回補規則
+
+頁面對歷史日期的行為（2026-12-17 在開發機實測 19 個適用日）：
+
+- 有清單的適用日：標題是「YYYY/MM/DD 現金 申購買回清單公告」，前面是適用日；「日期＋每基數」是它的前一個開盤日。
+  颱風與連假之後的第一份清單，基準日是休市前最後一個開盤日：07/13 那份是 07/09、09/29 那份是 09/24、
+  10/27 那份是 10/22。
+- 沒有清單的適用日（週末、補假、颱風當天、還沒發布的日子）：照樣回 200、基金也對，但標題沒有日期、股票表只有表頭。
+  **空的頁面不等於前一天休市**：颱風前一天的持股，要到颱風之後第一個開盤日的清單才看得到。
+
+`backfill_megafunds.py` 的規則：
+
+1. 抓最新一份，看它標的基準日。抓不到，或不是「不晚於最近一個交易日的交易日」，就什麼都不寫。
+2. 補 DB 裡 00996A 最後一個資料日期之後、到那一天為止的每個交易日（上限 40 個交易日）。最新那天用剛抓的。
+   交易日以 `src/trading_calendar.py` 為準：日曆把有開盤的日子誤記成休市時，那一天不會列進來，事後也不會提醒（國泰也一樣）。
+3. 更早的日子從它的下一個交易日找起；那個適用日沒有清單就再往後一個交易日，最多找到最新的基準日。看找到的第一份清單：
+   - 基準日就是那一天：補。
+   - 基準日還是前一個已經有持股的日子：那天沒有開盤（臨時休市、交易日曆還沒補）。**只有這種情況可以跳過**，後面的照補。
+   - **其他情況一律停在那一天**（連不上、被擋、頁面改版、日期對不上、找不到清單），它和後面的日子都留到下一次，從那一天
+     接著補。理由與國泰相同：先寫了後面的，那一天就再也不會補，停更檢查也不會響。
+4. 有跳過或留到下一次的日子時結束碼是 1。同一天一直補不到，00996A 會停在前一天，落後 3 個交易日時每日班次變紅，
+   原因看開發機的紀錄，要手動再跑一次看上表「手動補」。
+5. 跳過的日子確定是臨時休市，就把它補進交易日曆，並重生日曆補好之前發布的日報，做法見 `date-alignment.md`
+   「請求日期與報表日期都要落在交易日」。
 
 ## 中信：舊網域的頁面沒有資料
 
