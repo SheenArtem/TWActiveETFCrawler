@@ -516,7 +516,7 @@ def check_stalled_source_fixes():
     2026-11 三個靜默停更／寫錯的來源（來源改版後 scraper 每班失敗或多寫，workflow 卻一直是綠的）：
 
     1. 聯博 00404A：xlsx 股票表頭的權重欄從「權重」改成「權重(%)」、代碼欄從 ISIN 改成台股代號，
-       表頭要求完全相等的舊寫法從 11-11 起找不到股票表。
+       表頭要求完全相等的舊寫法從 11-11 起找不到股票表。12-17 起少了市值欄，讀第五欄會越界。
     2. 第一金 00408A／00994A：API 回應尾端三列彙總（現金/存款、股票、其他+負債）被當成持股寫入。
     3. 中信 00995A／00406A：舊網域 .com 的頁面跨網域呼叫 .com.tw 的 API 被擋，11-04 起沒有下載按鈕。
        這個失敗條件要真的連網才重現（2026-11-27 runner 診斷 run 45921910996），這裡只釘住網域。
@@ -577,6 +577,32 @@ def check_stalled_source_fixes():
               bool(got) and {h["date"] for h in got} == {"2026-11-26"}
               and all(h["source_dated"] is True for h in got) and len(got) == 2,
               f"{sorted({(h['date'], h['source_dated']) for h in got})}，{len(got)} 列")
+
+        # 整張工作表只留四欄，否則 openpyxl 會補齊第五欄，無法重現原本的 IndexError。
+        four_columns = ab_parse([
+            ["股票"],
+            ["代碼", "名稱", "股數", "權重(%)"],
+            ["2330", "台灣積體電路製造", "377,000", "22.94%"],
+        ])
+        check("聯博：2026-12-17 起四欄版面保留權重，未提供的市值為 None",
+              [(h["stock_code"], h["shares"], h["market_value"], h["weight"]) for h in four_columns]
+              == [("2330", 377000, None, 22.94)], f"{four_columns}")
+
+        incomplete = ab_parse([
+            ["代碼", "名稱", "股數", "權重(%)"],
+            ["2330", "台灣積體電路製造", "377,000", "22.94%"],
+            ["2637", "慧洋海運股份有限公司", "403,000"],
+        ])
+        check("聯博：明細缺權重時整份略過，避免只寫入部分股票", incomplete == [], f"{incomplete}")
+
+        reordered = ab_parse([
+            ["股票"],
+            ["名稱", "權重(%)", "代碼", "股數", "市值"],
+            ["台灣積體電路製造", "22.52%", "2330", "356,000", "763,620,000.00"],
+        ])
+        check("聯博：五欄換序仍按欄名讀取持股與市值",
+              [(h["stock_code"], h["stock_name"], h["shares"], h["market_value"], h["weight"]) for h in reordered]
+              == [("2330", "台灣積體電路製造", 356000, 763620000.0, 22.52)], f"{reordered}")
 
         old_layout = [
             ["股票"],
