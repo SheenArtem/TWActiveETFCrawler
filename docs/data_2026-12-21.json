@@ -1,6 +1,6 @@
 {
   "date": "2026-12-21",
-  "update_time": "2026-12-21 18:28:41",
+  "update_time": "2026-12-21 18:44:19",
   "summary": {
     "total_etfs": 16,
     "total_changes": 68
@@ -2222,28 +2222,35 @@
     {
       "etf_code": "00404A",
       "etf_name": "主動聯博動能50",
-      "data_date": "2026-12-16",
+      "data_date": "2026-12-21",
       "holdings": [
         {
           "stock_code": "2330",
           "stock_name": "台積電",
           "market": "TW",
-          "weight": 22.97,
-          "lots": 382.0
+          "weight": 22.94,
+          "lots": 377.0
         },
         {
           "stock_code": "2454",
           "stock_name": "聯發科",
           "market": "TW",
-          "weight": 6.84,
+          "weight": 6.95,
           "lots": 65.5
         },
         {
           "stock_code": "3711",
           "stock_name": "日月光投控",
           "market": "TW",
-          "weight": 3.38,
+          "weight": 3.51,
           "lots": 231.0
+        },
+        {
+          "stock_code": "2885",
+          "stock_name": "元大金",
+          "market": "TW",
+          "weight": 3.22,
+          "lots": 1931.96
         },
         {
           "stock_code": "2317",
@@ -2253,59 +2260,52 @@
           "lots": 507.0
         },
         {
-          "stock_code": "2885",
-          "stock_name": "元大金",
+          "stock_code": "2395",
+          "stock_name": "研華",
           "market": "TW",
-          "weight": 3.16,
-          "lots": 1931.96
+          "weight": 2.51,
+          "lots": 106.0
         },
         {
           "stock_code": "2383",
           "stock_name": "台光電",
           "market": "TW",
-          "weight": 2.7,
+          "weight": 2.48,
           "lots": 24.0
-        },
-        {
-          "stock_code": "5274",
-          "stock_name": "信驊",
-          "market": "TW",
-          "weight": 2.58,
-          "lots": 7.44
-        },
-        {
-          "stock_code": "2887",
-          "stock_name": "台新新光金",
-          "market": "TW",
-          "weight": 2.18,
-          "lots": 2500.15
-        },
-        {
-          "stock_code": "2395",
-          "stock_name": "研華",
-          "market": "TW",
-          "weight": 2.17,
-          "lots": 106.0
-        },
-        {
-          "stock_code": "3443",
-          "stock_name": "創意",
-          "market": "TW",
-          "weight": 2.16,
-          "lots": 11.0
         },
         {
           "stock_code": "2379",
           "stock_name": "瑞昱",
           "market": "TW",
-          "weight": 2.15,
+          "weight": 2.31,
           "lots": 108.0
+        },
+        {
+          "stock_code": "2887",
+          "stock_name": "台新新光金",
+          "market": "TW",
+          "weight": 2.2,
+          "lots": 2500.15
+        },
+        {
+          "stock_code": "5274",
+          "stock_name": "信驊",
+          "market": "TW",
+          "weight": 2.12,
+          "lots": 6.44
+        },
+        {
+          "stock_code": "3443",
+          "stock_name": "創意",
+          "market": "TW",
+          "weight": 2.07,
+          "lots": 11.0
         },
         {
           "stock_code": "3034",
           "stock_name": "聯詠",
           "market": "TW",
-          "weight": 2.06,
+          "weight": 2.0,
           "lots": 161.0
         },
         {
@@ -2316,45 +2316,38 @@
           "lots": 258.0
         },
         {
-          "stock_code": "3293",
-          "stock_name": "鈊象",
-          "market": "TW",
-          "weight": 1.85,
-          "lots": 78.0
-        },
-        {
           "stock_code": "4961",
           "stock_name": "天鈺",
           "market": "TW",
-          "weight": 1.81,
+          "weight": 1.87,
           "lots": 341.0
         },
         {
-          "stock_code": "2851",
-          "stock_name": "中再保",
+          "stock_code": "3293",
+          "stock_name": "鈊象",
           "market": "TW",
           "weight": 1.81,
-          "lots": 1382.0
-        },
-        {
-          "stock_code": "3653",
-          "stock_name": "健策",
-          "market": "TW",
-          "weight": 1.79,
-          "lots": 12.0
+          "lots": 78.0
         },
         {
           "stock_code": "2603",
           "stock_name": "長榮",
           "market": "TW",
-          "weight": 1.75,
+          "weight": 1.76,
           "lots": 242.0
+        },
+        {
+          "stock_code": "3653",
+          "stock_name": "健策",
+          "market": "TW",
+          "weight": 1.74,
+          "lots": 12.0
         },
         {
           "stock_code": "5434",
           "stock_name": "崇越",
           "market": "TW",
-          "weight": 1.74,
+          "weight": 1.72,
           "lots": 146.0
         },
         {
@@ -2365,10 +2358,17 @@
           "lots": 697.0
         },
         {
+          "stock_code": "2851",
+          "stock_name": "中再保",
+          "market": "TW",
+          "weight": 1.62,
+          "lots": 1382.0
+        },
+        {
           "stock_code": "6196",
           "stock_name": "帆宣",
           "market": "TW",
-          "weight": 1.57,
+          "weight": 1.52,
           "lots": 177.0
         },
         {
@@ -2382,14 +2382,14 @@
           "stock_code": "2006",
           "stock_name": "東和鋼鐵",
           "market": "TW",
-          "weight": 1.37,
+          "weight": 1.3,
           "lots": 534.0
         },
         {
           "stock_code": "3017",
           "stock_name": "奇鋐",
           "market": "TW",
-          "weight": 1.26,
+          "weight": 1.24,
           "lots": 18.0
         },
         {
@@ -2403,134 +2403,134 @@
           "stock_code": "3036",
           "stock_name": "文曄",
           "market": "TW",
-          "weight": 1.19,
+          "weight": 1.18,
           "lots": 226.0
         },
         {
           "stock_code": "2637",
           "stock_name": "慧洋-KY",
           "market": "TW",
-          "weight": 1.16,
+          "weight": 1.12,
           "lots": 452.0
         },
         {
           "stock_code": "3014",
           "stock_name": "聯陽",
           "market": "TW",
-          "weight": 1.1,
+          "weight": 1.09,
           "lots": 320.0
         },
         {
           "stock_code": "3044",
           "stock_name": "健鼎",
           "market": "TW",
-          "weight": 1.03,
+          "weight": 1.02,
           "lots": 70.0
         },
         {
           "stock_code": "6491",
           "stock_name": "晶碩",
           "market": "TW",
-          "weight": 0.94,
+          "weight": 0.9,
           "lots": 86.0
         },
         {
           "stock_code": "6782",
           "stock_name": "視陽",
           "market": "TW",
-          "weight": 0.84,
+          "weight": 0.79,
           "lots": 84.0
-        },
-        {
-          "stock_code": "6257",
-          "stock_name": "矽格",
-          "market": "TW",
-          "weight": 0.71,
-          "lots": 179.0
         },
         {
           "stock_code": "2404",
           "stock_name": "漢唐",
           "market": "TW",
-          "weight": 0.69,
+          "weight": 0.71,
           "lots": 27.0
+        },
+        {
+          "stock_code": "6257",
+          "stock_name": "矽格",
+          "market": "TW",
+          "weight": 0.69,
+          "lots": 179.0
         },
         {
           "stock_code": "1303",
           "stock_name": "南亞",
           "market": "TW",
-          "weight": 0.65,
-          "lots": 112.0
-        },
-        {
-          "stock_code": "6223",
-          "stock_name": "旺矽",
-          "market": "TW",
           "weight": 0.62,
-          "lots": 5.5
+          "lots": 112.0
         },
         {
           "stock_code": "8081",
           "stock_name": "致新",
           "market": "TW",
-          "weight": 0.6,
+          "weight": 0.59,
           "lots": 95.0
         },
         {
-          "stock_code": "2301",
-          "stock_name": "光寶科",
+          "stock_code": "6223",
+          "stock_name": "旺矽",
           "market": "TW",
-          "weight": 0.47,
-          "lots": 82.0
+          "weight": 0.53,
+          "lots": 5.5
         },
         {
           "stock_code": "3029",
           "stock_name": "零壹",
           "market": "TW",
-          "weight": 0.47,
+          "weight": 0.49,
           "lots": 104.0
+        },
+        {
+          "stock_code": "2301",
+          "stock_name": "光寶科",
+          "market": "TW",
+          "weight": 0.49,
+          "lots": 82.0
+        },
+        {
+          "stock_code": "2377",
+          "stock_name": "微星",
+          "market": "TW",
+          "weight": 0.39,
+          "lots": 106.0
         },
         {
           "stock_code": "8299",
           "stock_name": "群聯",
           "market": "TW",
-          "weight": 0.42,
+          "weight": 0.38,
           "lots": 9.0
         },
         {
           "stock_code": "5904",
           "stock_name": "寶雅",
           "market": "TW",
-          "weight": 0.38,
+          "weight": 0.36,
           "lots": 217.0
         },
         {
           "stock_code": "3264",
           "stock_name": "欣銓",
           "market": "TW",
-          "weight": 0.38,
+          "weight": 0.36,
           "lots": 84.0
-        },
-        {
-          "stock_code": "2377",
-          "stock_name": "微星",
-          "market": "TW",
-          "weight": 0.38,
-          "lots": 106.0
-        },
-        {
-          "stock_code": "7769",
-          "stock_name": "鴻勁",
-          "market": "TW",
-          "weight": 0.34,
-          "lots": 4.0
         },
         {
           "stock_code": "6669",
           "stock_name": "緯穎",
           "market": "TW",
-          "weight": 0.31,
+          "weight": 0.33,
           "lots": 7.0
+        },
+        {
+          "stock_code": "7769",
+          "stock_name": "鴻勁",
+          "market": "TW",
+          "weight": 0.31,
+          "lots": 4.0
         },
         {
           "stock_code": "3037",
@@ -2550,14 +2550,14 @@
           "stock_code": "6505",
           "stock_name": "台塑化",
           "market": "TW",
-          "weight": 0.26,
+          "weight": 0.25,
           "lots": 124.0
         },
         {
           "stock_code": "6206",
           "stock_name": "飛捷",
           "market": "TW",
-          "weight": 0.21,
+          "weight": 0.23,
           "lots": 64.0
         },
         {
@@ -2571,13 +2571,13 @@
           "stock_code": "6957",
           "stock_name": "裕慶-KY",
           "market": "TW",
-          "weight": 0.09,
+          "weight": 0.07,
           "lots": 6.0
         }
       ],
-      "previous_data_date": "2026-12-15",
+      "previous_data_date": "2026-12-18",
       "comparison_kind": "daily",
-      "previous_report_data_date": "2026-12-16"
+      "previous_report_data_date": "2026-12-18"
     },
     {
       "etf_code": "00405A",
@@ -9778,12 +9778,6 @@
       "etf_name": "主動國泰動能高息",
       "data_date": "2026-12-18",
       "trading_days_behind": 1
-    },
-    {
-      "etf_code": "00404A",
-      "etf_name": "主動聯博動能50",
-      "data_date": "2026-12-16",
-      "trading_days_behind": 3
     },
     {
       "etf_code": "00993A",
