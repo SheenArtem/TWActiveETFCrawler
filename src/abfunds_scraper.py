@@ -13,9 +13,10 @@ xlsx 下載端點 (從官網 clientlib JS 反推)：
 檔案版面會變（2026-11-11 改版後 scraper 連續 12 個交易日找不到股票表）：
 - 股票表頭的權重欄從「權重」變成「權重(%)」，所以表頭只比對欄名開頭，不要求完全相等。
 - 「代碼」欄從 ISIN（TW0002330008）變成台股代號（2330），兩種都要收。
+- 2026-12-17 起股票明細移除「市值」欄，權重移到第四欄。按表頭讀取，缺少的市值留空。
 - 伺服器產檔約 22 秒才回應，逾時不能設太短。
 
-基金規模：持股 xlsx 只有各資產的市值與權重，沒有「基金淨資產價值」，所以另外下載同一個端點的
+基金規模：持股 xlsx 沒有「基金淨資產價值」，所以另外下載同一個端點的
 申購買回清單 xlsx（`xls?type=pcf-data&date=<公告日>&prec=2`，公告日＝PCF 適用日＝持股基準日的下一個交易日，
 不帶 date 回 404）。檔內「基金淨資產價值 (YYYY/MM/DD)」自己標了基準日，等於持股資料日期才採用。
 2026-12-04 實測 date=2026-12-07 的檔案標 (2026/12/04)、date=2026-12-04 的標 (2026/12/03)。
@@ -233,30 +234,34 @@ class ABFundsScraper:
             logger.error(f"AB: cannot parse xlsx for {etf_code}: {e}")
             return []
 
-        rows = list(wb[wb.sheetnames[0]].iter_rows(values_only=True))
+        try:
+            rows = list(wb[wb.sheetnames[0]].iter_rows(values_only=True))
+        finally:
+            wb.close()
 
-        # 定位股票持股表：表頭為「代碼/名稱/股數/市值/權重(%)」(期貨/期權表用「口數」故排除)。
-        # 權重欄只比對開頭：改版前是「權重」、改版後是「權重(%)」。
-        header_idx = None
-        for i, r in enumerate(rows):
-            cells = [str(c).strip() if c is not None else '' for c in r[:5]]
-            if ('代碼' in cells and '名稱' in cells and '股數' in cells
-                    and any(c.startswith('權重') for c in cells)):
-                header_idx = i
+        # 股票表有「股數」，期貨和選擇權用「口數」。新舊表頭的「權重(%)」和「權重」共用同一欄名。
+        for header_idx, row in enumerate(rows):
+            labels = [str(c).strip() if c is not None else '' for c in row]
+            columns = ['權重' if label.startswith('權重') else label for label in labels]
+            if {'代碼', '名稱', '股數', '權重'}.issubset(columns):
                 break
-        if header_idx is None:
+        else:
             logger.warning(f"AB: stock holdings table not found for {etf_code} (xlsx structure changed?)")
             return []
 
         holdings = []
-        for r in rows[header_idx + 1:]:
-            if not r or r[0] is None or str(r[0]).strip() == '':
+        for row_number, row in enumerate(rows[header_idx + 1:], start=header_idx + 2):
+            if not any(value is not None and str(value).strip() for value in row):
                 break  # 空列代表股票段結束 (後面是期貨/期權/債券段)
-            raw_code = str(r[0]).strip()
-            name = (str(r[1]).strip() if r[1] is not None else '')
-            shares = self._to_int(r[2])
-            market_value = self._to_float(r[3])
-            weight = self._to_float(r[4])
+            fields = dict(zip(columns, row))
+            if any(fields.get(key) is None or not str(fields[key]).strip() for key in ('代碼', '股數', '權重')):
+                logger.warning(f"AB: {etf_code} incomplete stock row {row_number} on {actual_date}, skipping file")
+                return []
+            raw_code = str(fields['代碼']).strip()
+            name = str(fields.get('名稱') or '').strip()
+            shares = self._to_int(fields['股數'])
+            market_value = self._to_float(fields['市值']) if fields.get('市值') is not None else None
+            weight = self._to_float(fields['權重'])
 
             stock_code = self._to_stock_code(raw_code)
             if not stock_code:
